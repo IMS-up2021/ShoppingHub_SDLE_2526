@@ -10,23 +10,39 @@ export default function RegisterPage() {
     password: "",
     confirmPassword: ""
   });
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm({ ...form, [e.target.name]: e.target.value });
+    setError("");
+    setSuccess("");
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (form.password !== form.confirmPassword) {
-      alert("As palavras-passe não coincidem.");
+
+    if (!form.name || !form.email || !form.password || !form.confirmPassword) {
+      setError("Por favor, preencha todos os campos.");
       return;
     }
-    alert("Conta criada com sucesso!");
-    navigate("/");
+
+    if (form.password !== form.confirmPassword) {
+      setError("As palavras-passe não coincidem.");
+      return;
+    }
+
+    // Successful registration simulation
+    setError("");
+    setSuccess("Conta criada com sucesso!");
+    setTimeout(() => navigate("/"), 1200);
   };
 
   return (
-    <Container maxWidth="xs" sx={{ display: "flex", flexDirection: "column", minHeight: "100vh", justifyContent: "center" }}>
+    <Container
+      maxWidth="xs"
+      sx={{ display: "flex", flexDirection: "column", minHeight: "100vh", justifyContent: "center" }}
+    >
       <Paper elevation={3} sx={{ p: 4, borderRadius: 3 }}>
         <Typography variant="h5" align="center" fontWeight="bold" gutterBottom>
           Criar Conta
@@ -73,17 +89,25 @@ export default function RegisterPage() {
             required
           />
 
+          {error && (
+            <Typography color="error" variant="body2" sx={{ mt: 1 }}>
+              {error}
+            </Typography>
+          )}
+
+          {success && (
+            <Typography color="success.main" variant="body2" sx={{ mt: 1 }}>
+              {success}
+            </Typography>
+          )}
+
           <Button type="submit" fullWidth variant="contained" sx={{ mt: 2, mb: 1 }}>
             Registar
           </Button>
 
           <Typography variant="body2" align="center">
             Já tem conta?{" "}
-            <Link
-              component="button"
-              onClick={() => navigate("/")}
-              underline="hover"
-            >
+            <Link component="button" onClick={() => navigate("/")} underline="hover">
               Entrar
             </Link>
           </Typography>
