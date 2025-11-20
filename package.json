@@ -1,0 +1,20 @@
+{
+  "name": "shoppinghubproject",
+  "version": "1.0.0",
+  "main": "electron/main.js",
+  "scripts": {
+    "docker": "cd server && docker compose up -d",
+    "dev": "npm run docker && concurrently \"npm run dev:react\" \"npm run dev:electron\"",
+    "dev:react": "cd frontend && npm run dev",
+    "dev:electron": "wait-on http://localhost:5173 && cross-env NODE_ENV=development electron .",
+    "build": "cd frontend && npm run build && npm run build:electron",
+    "build:electron": "cross-env NODE_ENV=production electron .",
+    "start": "cross-env NODE_ENV=production electron ."
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "cross-env": "^10.1.0",
+    "electron": "^39.2.3",
+    "wait-on": "^9.0.3"
+  }
+}

@@ -1,0 +1,34 @@
+services:
+  db:
+    image: postgres:15
+    container_name: shoppinghub-db
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 1234
+      POSTGRES_DB: shoppinghub
+    ports:
+      - "5431:5431"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  backend:
+    build:
+      context: .
+    container_name: shoppinghub-backend
+    working_dir: /app
+    command: ["npm", "run", "dev"]
+    ports:
+      - "4000:4000"
+    environment:
+      DATABASE_URL: "postgresql://postgres:1234@db:5432/shoppinghub"
+      JWT_SECRET: "supersecretkey"
+    volumes:
+      - ./:/app
+      - /app/node_modules
+    depends_on:
+      - db
+
+volumes:
+  pgdata:

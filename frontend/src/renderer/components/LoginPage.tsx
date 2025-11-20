@@ -1,0 +1,83 @@
+import React, { useState } from 'react'
+import { Box, Typography, TextField, Button, Paper, Link } from '@mui/material'
+import AccountCircleIcon from '@mui/icons-material/AccountCircle'
+import { useNavigate } from 'react-router-dom'
+import axios from 'axios'
+
+const LoginPage: React.FC = () => {
+  const navigate = useNavigate()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError("")
+
+    try {
+      const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/login`, {
+        email,
+        password
+      });
+
+      // Save token
+      localStorage.setItem("token", res.data.token)
+
+      // Move to dashboard
+      navigate('/app')
+
+    } catch (err: any) {
+      setError("Credenciais inválidas. Tente novamente.")
+    }
+  }
+
+  return (
+    <Box display="flex" flexDirection="column" alignItems="center" justifyContent="center" minHeight="100vh">
+      <Box width={{ xs: "90%", sm: "440px" }} display="flex" alignItems="center" justifyContent="space-between" p={2} sx={{ bgcolor: 'white', borderRadius: 2, m: 2 }} textAlign="center">
+        <Paper sx={{ p: 3, borderRadius: 3, mb: 3 }}>
+          <Typography variant="h4" fontWeight="700" gutterBottom>ShoppingHub</Typography>
+
+          <Paper variant="outlined" sx={{ p: 6, borderRadius: 2, mt: 1 }}>
+            <AccountCircleIcon sx={{ fontSize: 56, color: 'grey.600', mb: 1 }} />
+
+            <form onSubmit={handleLogin}>
+              <TextField
+                fullWidth
+                label="Email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                variant="outlined"
+                sx={{ my: 1 }}
+              />
+
+              <TextField
+                fullWidth
+                label="Palavra-passe"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                variant="outlined"
+                sx={{ my: 1 }}
+              />
+
+              {error && <Typography color="error" sx={{ mt: 1 }}>{error}</Typography>}
+
+              <Button type="submit" fullWidth variant="contained" sx={{ mt: 2, py: 1.2 }}>
+                Entrar
+              </Button>
+            </form>
+
+            <Typography variant="body2" sx={{ mt: 2 }}>
+              Ainda não tem conta?{" "}
+              <Link component="button" underline="hover" onClick={() => navigate("/register")}>
+                Registe-se aqui
+              </Link>
+            </Typography>
+          </Paper>
+        </Paper>
+      </Box>
+    </Box >
+  );
+}
+
+export default LoginPage
