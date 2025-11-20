@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Box, Button, TextField, Typography, Link, Paper } from "@mui/material";
+import AccountCircleIcon from '@mui/icons-material/AccountCircle'
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 
@@ -60,6 +61,7 @@ export default function RegisterPage() {
           </Typography>
 
           <Paper variant="outlined" sx={{ p: 6, borderRadius: 2, mt: 1 }}>
+            <AccountCircleIcon sx={{ fontSize: 56, color: 'grey.600', mb: 1 }} />
             <form onSubmit={handleSubmit}>
 
               <TextField
