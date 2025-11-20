@@ -32,8 +32,8 @@ const LoginPage: React.FC = () => {
   }
 
   return (
-    <Box display="flex" alignItems="center" justifyContent="center" minHeight="100vh">
-      <Box width="440px" textAlign="center">
+    <Box display="flex" flexDirection="column" alignItems="center" justifyContent="center" minHeight="100vh">
+      <Box width={{ xs: "90%", sm: "440px" }} display="flex" alignItems="center" justifyContent="space-between" p={2} sx={{ bgcolor: 'white', borderRadius: 2, m: 2 }}>
         <Paper sx={{ p: 3, borderRadius: 3, mb: 3 }}>
           <Typography variant="h4" fontWeight="700" gutterBottom>ShoppingHub</Typography>
 
@@ -76,7 +76,7 @@ const LoginPage: React.FC = () => {
           </Paper>
         </Paper>
       </Box>
-    </Box>
+    </Box >
   );
 }
 
