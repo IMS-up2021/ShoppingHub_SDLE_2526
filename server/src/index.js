@@ -2,6 +2,9 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { pool } from "./database/db.js";
+import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
+import { authMiddleware } from "./middleware/authMiddleware.js";
 
 dotenv.config();
 
@@ -10,63 +13,197 @@ app.use(cors());
 app.use(express.json());
 
 const PORT = process.env.PORT || 4000;
+const JWT_SECRET = process.env.JWT_SECRET || "supersecretkey";
 
-// ----------------------------------------
-// TEST ROUTES
-// ----------------------------------------
-
+/* ------------------------------------------
+   ROOT
+------------------------------------------- */
 app.get("/", (req, res) => {
     res.send("ShoppingHub Backend Running!");
 });
 
-// Get all lists
-app.get("/api/lists", async (req, res) => {
-    const { rows } = await pool.query("SELECT * FROM shopping_lists");
-    res.json(rows);
+/* ------------------------------------------
+   AUTH (REGISTER / LOGIN)
+------------------------------------------- */
+
+// REGISTER + AUTO LOGIN
+app.post("/api/register", async (req, res) => {
+    const { username, email, password } = req.body;
+
+    if (!username || !email || !password) {
+        return res.status(400).json({ error: "Todos os campos são obrigatórios." });
+    }
+
+    try {
+        const emailCheck = await pool.query(
+            "SELECT * FROM users WHERE email = $1",
+            [email]
+        );
+        if (emailCheck.rows.length > 0) {
+            return res.status(400).json({ error: "Este email já está registado." });
+        }
+
+        const usernameCheck = await pool.query(
+            "SELECT * FROM users WHERE username = $1",
+            [username]
+        );
+        if (usernameCheck.rows.length > 0) {
+            return res.status(400).json({ error: "O nome de utilizador já existe." });
+        }
+
+        const hashedPassword = await bcrypt.hash(password, 10);
+
+        const newUser = await pool.query(
+            "INSERT INTO users (username, email, password) VALUES ($1, $2, $3) RETURNING id, username, email",
+            [username, email, hashedPassword]
+        );
+
+        const user = newUser.rows[0];
+
+        // Auto-login → generate token
+        const token = jwt.sign(
+            { id: user.id, username: user.username, email: user.email },
+            JWT_SECRET,
+            { expiresIn: "7d" }
+        );
+
+        return res.json({ token });
+
+    } catch (err) {
+        console.error("Register error:", err);
+        res.status(500).json({ error: "Erro interno no servidor." });
+    }
 });
 
-// Create a list
-app.post("/api/lists", async (req, res) => {
-    const { name, owner_id } = req.body;
+// LOGIN
+app.post("/api/login", async (req, res) => {
+    const { email, password } = req.body;
 
-    const { rows } = await pool.query(
-        `INSERT INTO shopping_lists (name, owner_id)
-     VALUES ($1, $2)
-     RETURNING *`,
-        [name, owner_id]
-    );
+    try {
+        const result = await pool.query(
+            "SELECT * FROM users WHERE email = $1",
+            [email]
+        );
 
-    res.json(rows[0]);
+        if (result.rows.length === 0) {
+            return res.status(401).json({ error: "Credenciais inválidas." });
+        }
+
+        const user = result.rows[0];
+        const match = await bcrypt.compare(password, user.password);
+
+        if (!match) {
+            return res.status(401).json({ error: "Credenciais inválidas." });
+        }
+
+        const token = jwt.sign(
+            { id: user.id, username: user.username, email: user.email },
+            JWT_SECRET,
+            { expiresIn: "7d" }
+        );
+
+        res.json({ token });
+
+    } catch (err) {
+        console.error("Login error:", err);
+        res.status(500).json({ error: "Erro ao efetuar login." });
+    }
 });
 
-// Get items from list
-app.get("/api/lists/:id/items", async (req, res) => {
+/* ------------------------------------------
+   AUTHENTICATED USER
+------------------------------------------- */
+
+app.get("/api/me", authMiddleware, async (req, res) => {
+    try {
+        const { rows } = await pool.query(
+            "SELECT id, username, email, created_at FROM users WHERE id = $1",
+            [req.user.id]
+        );
+        res.json(rows[0]);
+    } catch (err) {
+        console.error("Me route error:", err);
+        res.status(500).json({ error: "Erro ao obter utilizador." });
+    }
+});
+
+/* ------------------------------------------
+   LISTS
+------------------------------------------- */
+
+app.get("/api/lists", authMiddleware, async (req, res) => {
+    try {
+        const { rows } = await pool.query(
+            "SELECT * FROM shopping_lists WHERE owner_id = $1",
+            [req.user.id]
+        );
+        res.json(rows);
+    } catch (err) {
+        console.error("Get lists error:", err);
+        res.status(500).json({ error: "Erro ao obter listas." });
+    }
+});
+
+app.post("/api/lists", authMiddleware, async (req, res) => {
+    const { name } = req.body;
+
+    try {
+        const { rows } = await pool.query(
+            `INSERT INTO shopping_lists (name, owner_id)
+             VALUES ($1, $2)
+             RETURNING *`,
+            [name, req.user.id]
+        );
+
+        res.json(rows[0]);
+
+    } catch (err) {
+        console.error("Create list error:", err);
+        res.status(500).json({ error: "Erro ao criar lista." });
+    }
+});
+
+/* ------------------------------------------
+   ITEMS
+------------------------------------------- */
+
+app.get("/api/lists/:id/items", authMiddleware, async (req, res) => {
     const { id } = req.params;
 
-    const { rows } = await pool.query(
-        "SELECT * FROM items WHERE list_id = $1",
-        [id]
-    );
-
-    res.json(rows);
+    try {
+        const { rows } = await pool.query(
+            "SELECT * FROM items WHERE list_id = $1",
+            [id]
+        );
+        res.json(rows);
+    } catch (err) {
+        console.error("Get items error:", err);
+        res.status(500).json({ error: "Erro ao obter itens." });
+    }
 });
 
-// Add new item
-app.post("/api/items", async (req, res) => {
+app.post("/api/items", authMiddleware, async (req, res) => {
     const { list_id, name, target_count } = req.body;
 
-    const { rows } = await pool.query(
-        `INSERT INTO items (list_id, name, target_count)
-     VALUES ($1, $2, $3)
-     RETURNING *`,
-        [list_id, name, target_count]
-    );
+    try {
+        const { rows } = await pool.query(
+            `INSERT INTO items (list_id, name, target_count)
+             VALUES ($1, $2, $3)
+             RETURNING *`,
+            [list_id, name, target_count]
+        );
+        res.json(rows[0]);
 
-    res.json(rows[0]);
+    } catch (err) {
+        console.error("Create item error:", err);
+        res.status(500).json({ error: "Erro ao criar item." });
+    }
 });
 
-// ----------------------------------------
+/* ------------------------------------------
+   SERVER START
+------------------------------------------- */
 
-app.listen(PORT, () => {
-    console.log(`Backend running at http://localhost:${PORT}`);
+app.listen(PORT, "0.0.0.0", () => {
+    console.log(`🔥 Backend running at http://localhost:${PORT}`);
 });

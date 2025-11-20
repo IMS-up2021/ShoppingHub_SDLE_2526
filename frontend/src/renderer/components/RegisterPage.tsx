@@ -1,28 +1,29 @@
 import { useState } from "react";
-import { Box, Button, Container, TextField, Typography, Link, Paper } from "@mui/material";
+import { Box, Button, TextField, Typography, Link, Paper } from "@mui/material";
 import { useNavigate } from "react-router-dom";
+import axios from "axios";
 
 export default function RegisterPage() {
   const navigate = useNavigate();
+
   const [form, setForm] = useState({
-    name: "",
+    username: "",
     email: "",
     password: "",
     confirmPassword: ""
   });
+
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm({ ...form, [e.target.name]: e.target.value });
     setError("");
-    setSuccess("");
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!form.name || !form.email || !form.password || !form.confirmPassword) {
+    if (!form.username || !form.email || !form.password || !form.confirmPassword) {
       setError("Por favor, preencha todos os campos.");
       return;
     }
@@ -32,10 +33,22 @@ export default function RegisterPage() {
       return;
     }
 
-    // Successful registration simulation
-    setError("");
-    setSuccess("Conta criada com sucesso!");
-    setTimeout(() => navigate("/"), 1200);
+    try {
+      const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/register`, {
+        username: form.username,
+        email: form.email,
+        password: form.password
+      });
+
+      // Save token from backend auto-login
+      localStorage.setItem("token", res.data.token);
+
+      // Go to dashboard
+      navigate("/app");
+
+    } catch (err: any) {
+      setError(err?.response?.data?.error || "Erro ao criar conta.");
+    }
   };
 
   return (
@@ -47,17 +60,17 @@ export default function RegisterPage() {
           </Typography>
 
           <Paper variant="outlined" sx={{ p: 6, borderRadius: 2, mt: 1 }}>
-
             <form onSubmit={handleSubmit}>
+
               <TextField
                 fullWidth
                 margin="normal"
-                label="Nome"
-                name="name"
-                value={form.name}
+                label="Nome de utilizador"
+                name="username"
+                value={form.username}
                 onChange={handleChange}
-                required
               />
+
               <TextField
                 fullWidth
                 margin="normal"
@@ -66,8 +79,8 @@ export default function RegisterPage() {
                 type="email"
                 value={form.email}
                 onChange={handleChange}
-                required
               />
+
               <TextField
                 fullWidth
                 margin="normal"
@@ -76,8 +89,8 @@ export default function RegisterPage() {
                 type="password"
                 value={form.password}
                 onChange={handleChange}
-                required
               />
+
               <TextField
                 fullWidth
                 margin="normal"
@@ -86,20 +99,9 @@ export default function RegisterPage() {
                 type="password"
                 value={form.confirmPassword}
                 onChange={handleChange}
-                required
               />
 
-              {error && (
-                <Typography color="error" variant="body2" sx={{ mt: 1 }}>
-                  {error}
-                </Typography>
-              )}
-
-              {success && (
-                <Typography color="success.main" variant="body2" sx={{ mt: 1 }}>
-                  {success}
-                </Typography>
-              )}
+              {error && <Typography color="error" sx={{ mt: 1 }}>{error}</Typography>}
 
               <Button type="submit" fullWidth variant="contained" sx={{ mt: 2, py: 1.2 }}>
                 Registar
@@ -108,13 +110,7 @@ export default function RegisterPage() {
 
             <Typography variant="body2" sx={{ mt: 2 }}>
               Já tem conta?{" "}
-              <Link
-                component="button"
-                underline="hover"
-                onClick={() => navigate("/")}
-              >
-                Entrar
-              </Link>
+              <Link component="button" onClick={() => navigate("/")}>Entrar</Link>
             </Typography>
           </Paper>
         </Paper>

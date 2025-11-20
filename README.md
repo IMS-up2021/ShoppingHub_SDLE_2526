@@ -66,6 +66,14 @@ npm run build
 ```bash
 npm run build:electron
 ```
+---
+
+## Populate the database
+
+### Server
+```bash
+docker exec -i shoppinghub-db psql -U postgres -d shoppinghub < server/database/populate.sql
+````
 
 ---
 
