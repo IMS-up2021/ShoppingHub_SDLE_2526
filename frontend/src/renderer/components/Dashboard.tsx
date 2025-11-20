@@ -102,7 +102,7 @@ const Dashboard: React.FC = () => {
       </Box>
 
       {/* MAIN LAYOUT */}
-      <Box display="flex" gap={2} p={2}>
+      <Box display="flex" gap={2} p={2} className="main_container">
 
         {/* LISTS PANEL */}
         <Paper sx={{ flex: 1, p: 2 }}>
