@@ -144,6 +144,23 @@ app.get("/api/lists", authMiddleware, async (req, res) => {
     }
 });
 
+// Lists shared with the authenticated user via list_users
+app.get("/api/lists/shared", authMiddleware, async (req, res) => {
+    try {
+        const { rows } = await pool.query(
+            `SELECT sl.*
+             FROM shopping_lists sl
+             INNER JOIN list_users lu ON lu.list_id = sl.id
+             WHERE lu.user_id = $1`,
+            [req.user.id]
+        );
+        res.json(rows);
+    } catch (err) {
+        console.error("Get shared lists error:", err);
+        res.status(500).json({ error: "Erro ao obter listas partilhadas." });
+    }
+});
+
 app.post("/api/lists", authMiddleware, async (req, res) => {
     const { name } = req.body;
 
@@ -197,6 +214,58 @@ app.post("/api/items", authMiddleware, async (req, res) => {
     } catch (err) {
         console.error("Create item error:", err);
         res.status(500).json({ error: "Erro ao criar item." });
+    }
+});
+
+/* ------------------------------------------
+   UPSERT (Lists, Items)
+------------------------------------------- */
+
+// Upsert shopping list by id (create or update)
+app.post("/api/lists/upsert", authMiddleware, async (req, res) => {
+    const { id, name, owner_id, updated_at } = req.body;
+    try {
+        // Default owner_id to authenticated user if not provided
+        const ownerId = owner_id || req.user.id;
+        const { rows } = await pool.query(
+            `INSERT INTO shopping_lists (id, name, owner_id, updated_at)
+             VALUES ($1, $2, $3, COALESCE($4, CURRENT_TIMESTAMP))
+             ON CONFLICT (id) DO UPDATE SET
+               name = EXCLUDED.name,
+               owner_id = EXCLUDED.owner_id,
+               updated_at = COALESCE(EXCLUDED.updated_at, shopping_lists.updated_at)
+             WHERE COALESCE(EXCLUDED.updated_at, shopping_lists.updated_at) >= COALESCE(shopping_lists.updated_at, EXCLUDED.updated_at)
+             RETURNING *`,
+            [id, name, ownerId, updated_at]
+        );
+        res.json(rows[0]);
+    } catch (err) {
+        console.error("Upsert list error:", err);
+        res.status(500).json({ error: "Erro ao fazer upsert da lista." });
+    }
+});
+
+// Upsert item by id (create or update)
+app.post("/api/items/upsert", authMiddleware, async (req, res) => {
+    const { id, list_id, name, target_count, owned_count, updated_at } = req.body;
+    try {
+        const { rows } = await pool.query(
+            `INSERT INTO items (id, list_id, name, target_count, owned_count, updated_at)
+             VALUES ($1, $2, $3, COALESCE($4, 1), COALESCE($5, 0), COALESCE($6, CURRENT_TIMESTAMP))
+             ON CONFLICT (id) DO UPDATE SET
+               list_id = EXCLUDED.list_id,
+               name = EXCLUDED.name,
+               target_count = EXCLUDED.target_count,
+               owned_count = EXCLUDED.owned_count,
+               updated_at = COALESCE(EXCLUDED.updated_at, items.updated_at)
+             WHERE COALESCE(EXCLUDED.updated_at, items.updated_at) >= COALESCE(items.updated_at, EXCLUDED.updated_at)
+             RETURNING *`,
+            [id, list_id, name, target_count, owned_count, updated_at]
+        );
+        res.json(rows[0]);
+    } catch (err) {
+        console.error("Upsert item error:", err);
+        res.status(500).json({ error: "Erro ao fazer upsert do item." });
     }
 });
 

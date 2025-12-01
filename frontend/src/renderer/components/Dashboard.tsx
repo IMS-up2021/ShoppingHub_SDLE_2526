@@ -1,13 +1,19 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Box, Typography, TextField, Button, Paper, List, ListItem, Divider,
   Dialog, DialogTitle, DialogContent, DialogActions
 } from "@mui/material";
 import SettingsIcon from "@mui/icons-material/Settings";
-import { getLists, createList } from "../services/listsService";
-import { getItems, createItem } from "../services/itemsService";
+import { getLists, createList, upsertServerList } from "../services/listsService";
+import { getItems, createItem, upsertServerItem } from "../services/itemsService";
+import { getLocalDb, getLocalListsTable, upsertLocalItem, upsertLocalList, upsertLocalListUser } from "../db/localDb";
+import { getServerUserData, getLocalUserData } from "../services/userService";
+import { getOnlineStatus } from "../services/onlineStatus";
+
 
 const Dashboard: React.FC = () => {
+  const online = getOnlineStatus() // boolean
+
   const [lists, setLists] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
@@ -49,6 +55,72 @@ const Dashboard: React.FC = () => {
 
   useEffect(() => { loadLists(); }, []);
   useEffect(() => { if (selectedListId) loadItems(selectedListId); }, [selectedListId]);
+
+  // Runs once on mount; guard against React StrictMode double-invocation
+  const loggedOnceRef = useRef(false);
+  useEffect(() => {
+    if (loggedOnceRef.current) return;
+    loggedOnceRef.current = true;
+    (async () => {
+      try {
+
+        let serverData;
+
+        if(online) {
+          console.log("Online: true");
+
+          serverData = await getServerUserData();
+        }
+        
+        let localData = await getLocalUserData();
+
+        // Merge by id using updated_at (last-write-wins)
+        const mergeById = <T extends { id: string; updated_at?: string }>(a: T[], b: T[]) => {
+          const map = new Map<string, T>();
+          for (const x of a) map.set(x.id, x);
+          for (const y of b) {
+            const existing = map.get(y.id);
+            if (!existing) { map.set(y.id, y); continue; }
+            const ua = existing.updated_at ? Date.parse(existing.updated_at) : -1;
+            const ub = y.updated_at ? Date.parse(y.updated_at) : -1;
+            map.set(y.id, (ub >= ua) ? y : existing);
+          }
+          return Array.from(map.values());
+        };
+
+        if(online) {
+          console.log("Merging data since online...");
+          const mergedLists = mergeById(localData.allLists, serverData.allLists);
+          const mergedItems = mergeById(localData.allItems, serverData.allItems);
+
+          // Apply merged result to both stores
+          await getLocalDb();
+          for (const list of mergedLists) {
+            await upsertLocalList(list);
+            await upsertServerList(list);
+          }
+          // Ensure local list_users has memberships for shared lists from server
+          for (const shared of serverData.sharedLists) {
+            await upsertLocalListUser({ list_id: shared.id, user_id: serverData.userId });
+          }
+          for (const item of mergedItems) {
+            await upsertLocalItem(item);
+            await upsertServerItem(item);
+          }
+
+          console.log("Data merged.");
+        }
+
+
+
+      } catch (err) {
+        console.error("Failed to retrieve user data:", err);
+      }
+    })();
+
+    
+
+  }, []);
 
   /** Create List */
   const handleCreateList = async () => {
@@ -94,9 +166,14 @@ const Dashboard: React.FC = () => {
             value={search}
             onChange={(e) => setSearch(e.target.value.toLowerCase())}
           />
-          <Button variant="contained" sx={{ bgcolor: 'success.main' }}>
-            Sincronizado
-          </Button>
+            <Button
+            variant="contained"
+            sx={{ bgcolor: online ? 'success.main' : 'error.main' }}
+            >
+            {online ? 'Sincronizado' : 'Offline'}
+            </Button>
+          
+          
           <SettingsIcon sx={{ color: 'success.main' }} />
         </Box>
       </Box>

@@ -17,3 +17,15 @@ export const createItem = async (
     });
     return res.data;
 };
+
+export const upsertServerItem = async (item: {
+    id: string;
+    list_id: string;
+    name: string;
+    target_count?: number;
+    owned_count?: number;
+    updated_at?: string;
+}) => {
+    const res = await api.post("/api/items/upsert", item);
+    return res.data;
+};

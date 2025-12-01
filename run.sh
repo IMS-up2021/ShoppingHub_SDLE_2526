@@ -12,6 +12,7 @@ npm install
 echo "Installing FRONTEND dependencies..."
 cd frontend
 npm install
+cp node_modules/sql.js/dist/sql-wasm.wasm public/assets/sql-wasm.wasm
 cd ..
 
 echo "Starting Docker containers..."
