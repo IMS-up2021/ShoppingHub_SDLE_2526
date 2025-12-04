@@ -249,11 +249,35 @@ app.put("/api/items/:id", authMiddleware, async (req, res) => {
     }
 });
 
+app.patch("/api/items/:id/owned", authMiddleware, async (req, res) => {
+    const { id } = req.params;
+    const { owned_count } = req.body; 
+
+    try {
+        const { rows, rowCount } = await pool.query(
+            `UPDATE items 
+             SET owned_count = $1 
+             WHERE id = $2 
+             AND list_id IN (SELECT id FROM shopping_lists WHERE owner_id = $3)
+             RETURNING *`,
+            [owned_count, id, req.user.id]
+        );
+
+        if (rowCount === 0) {
+            return res.status(404).json({ error: "Item não encontrado ou sem permissão." });
+        }
+
+        res.json(rows[0]);
+    } catch (err) {
+        console.error("Update status error:", err);
+        res.status(500).json({ error: "Erro ao atualizar status." });
+    }
+});
+
 app.delete("/api/items/:id", authMiddleware, async (req, res) => {
   const { id } = req.params;
 
   try {
-    // Only delete the item if the parent list belongs to the authenticated user
     const { rowCount } = await pool.query(
       `DELETE FROM items 
        WHERE id = $1 

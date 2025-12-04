@@ -138,25 +138,19 @@ const Dashboard: React.FC = () => {
 
   /* ---------------- HANDLERS: TOGGLE ACQUIRED ---------------- */
   const handleToggleItem = async (item: any) => {
-    // Logic: If already acquired (owned >= target), reset to 0. 
-    // Otherwise, set owned to target (mark as fully acquired).
     const isAcquired = item.owned_count >= item.target_count;
     const newOwnedCount = isAcquired ? 0 : item.target_count;
 
     try {
-        // 1. Optimistic UI Update
         setItems(prev => prev.map(it => 
             it.id === item.id 
             ? { ...it, owned_count: newOwnedCount } 
             : it
         ));
-
-        // 2. Call API
         await updateItemOwned(item.id, newOwnedCount);
         
     } catch (err) {
         console.error("Error toggling item:", err);
-        // Revert on error
         loadItems(selectedListId!); 
     }
   };
