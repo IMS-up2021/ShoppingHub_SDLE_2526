@@ -10,9 +10,12 @@ import { getLocalDb, getLocalListsTable, getLocalItemsFromList, createLocalList,
 import { getServerUserData, getLocalUserData, getServerUser } from "../services/userService";
 import { getOnlineStatus, setOnlineStatus } from "../services/onlineStatus";
 
+const SYNC_INTERVAL_MS = 60000; // predefined periodic sync interval
+
 
 const Dashboard: React.FC = () => {
   const [onlineUI, setOnlineUI] = useState<boolean>(getOnlineStatus());
+  const [syncedUI, setSyncedUI] = useState<boolean>(true);
 
   const [lists, setLists] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
@@ -30,6 +33,10 @@ const Dashboard: React.FC = () => {
   const [newItemTarget, setNewItemTarget] = useState(1);
 
   const trySync = async () => {
+    // prevent overlapping syncs
+    // (button clicks or interval won't stack)
+    if ((trySync as any)._busy) return;
+    (trySync as any)._busy = true;
     try {
       const token = localStorage.getItem("token");
       if (!token) throw new Error("No auth token");
@@ -49,6 +56,8 @@ const Dashboard: React.FC = () => {
       console.error("trySync failed:", err);
       setOnlineStatus(false);
       setOnlineUI(false);
+    } finally {
+      (trySync as any)._busy = false;
     }
   };
 
@@ -59,11 +68,7 @@ const Dashboard: React.FC = () => {
         const isOnline = getOnlineStatus();
 
         if(isOnline) {
-          console.log("Online: true");
-
           serverData = await getServerUserData();
-        } else {
-          console.log("Online: false");
         }
         
         let localData = await getLocalUserData();
@@ -83,7 +88,6 @@ const Dashboard: React.FC = () => {
         };
 
         if(isOnline) {
-          console.log("Merging data since online...");
           const mergedLists = mergeById(localData.allLists, serverData.allLists);
           const mergedItems = mergeById(localData.allItems, serverData.allItems);
 
@@ -102,7 +106,7 @@ const Dashboard: React.FC = () => {
             await upsertServerItem(item);
           }
 
-          console.log("Data merged.");
+          setSyncedUI(true);
         }
 
       } catch (err) {
@@ -146,6 +150,15 @@ const Dashboard: React.FC = () => {
     syncDbs();
   }, []);
 
+  // Periodic sync when online only
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (!getOnlineStatus()) return;
+      void trySync();
+    }, SYNC_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, []);
+
 
   
   useEffect(() => { loadLists(); }, []);
@@ -158,6 +171,7 @@ const Dashboard: React.FC = () => {
     setNewListName("");
     setNewListOpen(false);
     await loadLists();
+    setSyncedUI(false);
   };
 
   /** Create Item */
@@ -169,6 +183,7 @@ const Dashboard: React.FC = () => {
     setNewItemTarget(1);
     setNewItemOpen(false);
     await loadItems(selectedListId);
+    setSyncedUI(false);
   };
 
   /** FILTERING */
@@ -197,9 +212,9 @@ const Dashboard: React.FC = () => {
             <Button
             variant="contained"
             onClick={trySync}
-            sx={{ bgcolor: onlineUI ? 'success.main' : 'error.main' }}
+            sx={{ bgcolor: onlineUI ? (syncedUI ? 'success.main' : 'warning.main') : 'error.main' }}
             >
-            {onlineUI ? 'Sincronizado' : 'Offline'}
+            {onlineUI ? (syncedUI ? 'Sincronizado' : 'Não sincronizado') : 'Offline'}
             </Button>
           
           

@@ -19,7 +19,6 @@ export async function getLocalDb(): Promise<Database> {
 	if (stored) {
 		const bytes = Uint8Array.from(atob(stored), (c) => c.charCodeAt(0));
 		db = new SQL.Database(bytes);
-		console.log("Local DB loaded from storage and accessible.");
 		return db;
 	}
 
@@ -33,7 +32,6 @@ export async function getLocalDb(): Promise<Database> {
 	const data = db.export();
 	const b64 = btoa(String.fromCharCode(...data));
 	localStorage.setItem(DB_STORAGE_KEY, b64);
-	console.log("Local DB created from init.sql and stored.");
 	return db;
 }
 
@@ -55,7 +53,6 @@ export function isDbAccessible(): boolean {
 export function clearLocalDb(): void {
 	db = null;
 	localStorage.removeItem(DB_STORAGE_KEY);
-	console.log("Local DB storage cleared.");
 }
 
 export function getLocalListsTable(): any[] {
@@ -195,7 +192,6 @@ export async function upsertLocalListUser(entry: { list_id: string; user_id: str
 }
 
 export async function createLocalList(name: string): Promise<string> {
-	console.log("Creating local list:", name);
 	const database = await getLocalDb();
 	const id = crypto.randomUUID();
 	const userId = localStorage.getItem('user_id')
@@ -210,7 +206,6 @@ export async function createLocalList(name: string): Promise<string> {
 }
 
 export async function createLocalItem(listId: string, name: string, targetCount: number): Promise<string> {
-	console.log("Creating local item:", name, "in list:", listId);
 	const database = await getLocalDb();
 	const id = crypto.randomUUID();
 	const insertStmt = database.prepare(

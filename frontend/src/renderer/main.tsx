@@ -11,7 +11,6 @@ import { getLocalDb, isDbAccessible } from './db/localDb'
 void (async () => {
   try {
     await getLocalDb();
-    console.log(`Local DB accessible: ${isDbAccessible()}`)
   } catch (err) {
     console.error('Local DB init failed:', err)
   }
