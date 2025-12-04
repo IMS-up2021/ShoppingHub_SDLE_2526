@@ -224,18 +224,18 @@ app.post("/api/items", authMiddleware, async (req, res) => {
 });
 
 // UPDATE ITEM
-app.patch("/api/items/:id/owned", authMiddleware, async (req, res) => {
+app.put("/api/items/:id", authMiddleware, async (req, res) => {
     const { id } = req.params;
-    const { owned_count } = req.body; // Expecting number
+    const { name, target_count } = req.body;
 
     try {
         const { rows, rowCount } = await pool.query(
             `UPDATE items 
-             SET owned_count = $1 
-             WHERE id = $2 
-             AND list_id IN (SELECT id FROM shopping_lists WHERE owner_id = $3)
+             SET name = $1, target_count = $2
+             WHERE id = $3 
+             AND list_id IN (SELECT id FROM shopping_lists WHERE owner_id = $4)
              RETURNING *`,
-            [owned_count, id, req.user.id]
+            [name, target_count, id, req.user.id]
         );
 
         if (rowCount === 0) {
@@ -244,8 +244,8 @@ app.patch("/api/items/:id/owned", authMiddleware, async (req, res) => {
 
         res.json(rows[0]);
     } catch (err) {
-        console.error("Update status error:", err);
-        res.status(500).json({ error: "Erro ao atualizar status." });
+        console.error("Update item details error:", err);
+        res.status(500).json({ error: "Erro ao atualizar item." });
     }
 });
 
