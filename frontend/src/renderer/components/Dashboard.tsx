@@ -6,13 +6,13 @@ import {
 import SettingsIcon from "@mui/icons-material/Settings";
 import { getLists, createList, upsertServerList } from "../services/listsService";
 import { getItems, createItem, upsertServerItem } from "../services/itemsService";
-import { getLocalDb, getLocalListsTable, getLocalItemsFromList, upsertLocalItem, upsertLocalList, upsertLocalListUser } from "../db/localDb";
-import { getServerUserData, getLocalUserData } from "../services/userService";
-import { getOnlineStatus } from "../services/onlineStatus";
+import { getLocalDb, getLocalListsTable, getLocalItemsFromList, createLocalList, createLocalItem, upsertLocalItem, upsertLocalList, upsertLocalListUser } from "../db/localDb";
+import { getServerUserData, getLocalUserData, getServerUser } from "../services/userService";
+import { getOnlineStatus, setOnlineStatus } from "../services/onlineStatus";
 
 
 const Dashboard: React.FC = () => {
-  const online = getOnlineStatus() // boolean
+  const [onlineUI, setOnlineUI] = useState<boolean>(getOnlineStatus());
 
   const [lists, setLists] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
@@ -28,6 +28,88 @@ const Dashboard: React.FC = () => {
   const [newItemOpen, setNewItemOpen] = useState(false);
   const [newItemName, setNewItemName] = useState("");
   const [newItemTarget, setNewItemTarget] = useState(1);
+
+  const trySync = async () => {
+    try {
+      const token = localStorage.getItem("token");
+      if (!token) throw new Error("No auth token");
+
+      // Try to reach server using an authenticated endpoint
+      await getServerUser();
+
+      // If it worked, set online and sync
+      await setOnlineStatus(true);
+      await setOnlineUI(true);
+      await syncDbs();
+      await loadLists();
+
+      if (selectedListId) await loadItems(selectedListId);
+
+    } catch (err) {
+      console.error("trySync failed:", err);
+      setOnlineStatus(false);
+      setOnlineUI(false);
+    }
+  };
+
+  const syncDbs = async () => {
+          try {
+
+        let serverData = null;
+        const isOnline = getOnlineStatus();
+
+        if(isOnline) {
+          console.log("Online: true");
+
+          serverData = await getServerUserData();
+        } else {
+          console.log("Online: false");
+        }
+        
+        let localData = await getLocalUserData();
+
+        // Merge by id using updated_at (last-write-wins)
+        const mergeById = <T extends { id: string; updated_at?: string }>(a: T[], b: T[]) => {
+          const map = new Map<string, T>();
+          for (const x of a) map.set(x.id, x);
+          for (const y of b) {
+            const existing = map.get(y.id);
+            if (!existing) { map.set(y.id, y); continue; }
+            const ua = existing.updated_at ? Date.parse(existing.updated_at) : -1;
+            const ub = y.updated_at ? Date.parse(y.updated_at) : -1;
+            map.set(y.id, (ub >= ua) ? y : existing);
+          }
+          return Array.from(map.values());
+        };
+
+        if(isOnline) {
+          console.log("Merging data since online...");
+          const mergedLists = mergeById(localData.allLists, serverData.allLists);
+          const mergedItems = mergeById(localData.allItems, serverData.allItems);
+
+          // Apply merged result to both stores
+          await getLocalDb();
+          for (const list of mergedLists) {
+            await upsertLocalList(list);
+            await upsertServerList(list);
+          }
+          // Ensure local list_users has memberships for shared lists from server
+          for (const shared of serverData.sharedLists) {
+            await upsertLocalListUser({ list_id: shared.id, user_id: serverData.userId });
+          }
+          for (const item of mergedItems) {
+            await upsertLocalItem(item);
+            await upsertServerItem(item);
+          }
+
+          console.log("Data merged.");
+        }
+
+      } catch (err) {
+        console.error("Failed to retrieve user data:", err);
+      }
+
+  };
 
   /** Load Lists */
   const loadLists = async () => {
@@ -61,65 +143,7 @@ const Dashboard: React.FC = () => {
   useEffect(() => {
     if (loggedOnceRef.current) return;
     loggedOnceRef.current = true;
-    (async () => {
-      try {
-
-        let serverData = null;
-
-        if(online) {
-          console.log("Online: true");
-
-          serverData = await getServerUserData();
-        }
-        
-        let localData = await getLocalUserData();
-
-        // Merge by id using updated_at (last-write-wins)
-        const mergeById = <T extends { id: string; updated_at?: string }>(a: T[], b: T[]) => {
-          const map = new Map<string, T>();
-          for (const x of a) map.set(x.id, x);
-          for (const y of b) {
-            const existing = map.get(y.id);
-            if (!existing) { map.set(y.id, y); continue; }
-            const ua = existing.updated_at ? Date.parse(existing.updated_at) : -1;
-            const ub = y.updated_at ? Date.parse(y.updated_at) : -1;
-            map.set(y.id, (ub >= ua) ? y : existing);
-          }
-          return Array.from(map.values());
-        };
-
-        if(online) {
-          console.log("Merging data since online...");
-          const mergedLists = mergeById(localData.allLists, serverData.allLists);
-          const mergedItems = mergeById(localData.allItems, serverData.allItems);
-
-          // Apply merged result to both stores
-          await getLocalDb();
-          for (const list of mergedLists) {
-            await upsertLocalList(list);
-            await upsertServerList(list);
-          }
-          // Ensure local list_users has memberships for shared lists from server
-          for (const shared of serverData.sharedLists) {
-            await upsertLocalListUser({ list_id: shared.id, user_id: serverData.userId });
-          }
-          for (const item of mergedItems) {
-            await upsertLocalItem(item);
-            await upsertServerItem(item);
-          }
-
-          console.log("Data merged.");
-        }
-
-
-
-      } catch (err) {
-        console.error("Failed to retrieve user data:", err);
-      }
-    })();
-
-    
-
+    syncDbs();
   }, []);
 
 
@@ -130,7 +154,7 @@ const Dashboard: React.FC = () => {
   const handleCreateList = async () => {
     if (!newListName.trim()) return;
 
-    await createList(newListName);
+    await createLocalList(newListName);
     setNewListName("");
     setNewListOpen(false);
     await loadLists();
@@ -140,7 +164,7 @@ const Dashboard: React.FC = () => {
   const handleCreateItem = async () => {
     if (!newItemName.trim() || !selectedListId) return;
 
-    await createItem(selectedListId, newItemName, newItemTarget);
+    await createLocalItem(selectedListId, newItemName, newItemTarget);
     setNewItemName("");
     setNewItemTarget(1);
     setNewItemOpen(false);
@@ -172,9 +196,10 @@ const Dashboard: React.FC = () => {
           />
             <Button
             variant="contained"
-            sx={{ bgcolor: online ? 'success.main' : 'error.main' }}
+            onClick={trySync}
+            sx={{ bgcolor: onlineUI ? 'success.main' : 'error.main' }}
             >
-            {online ? 'Sincronizado' : 'Offline'}
+            {onlineUI ? 'Sincronizado' : 'Offline'}
             </Button>
           
           

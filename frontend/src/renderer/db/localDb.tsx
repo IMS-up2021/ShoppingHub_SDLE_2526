@@ -193,3 +193,32 @@ export async function upsertLocalListUser(entry: { list_id: string; user_id: str
 		console.warn('list_users upsert skipped (table missing?):', e);
 	}
 }
+
+export async function createLocalList(name: string): Promise<string> {
+	console.log("Creating local list:", name);
+	const database = await getLocalDb();
+	const id = crypto.randomUUID();
+	const userId = localStorage.getItem('user_id')
+	const insertStmt = database.prepare(
+		"INSERT INTO shopping_lists (id, name, owner_id, created_at, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+	);
+	insertStmt.bind([id, name, userId]);
+	insertStmt.step();
+	insertStmt.free();
+	persistLocalDb();
+	return id;
+}
+
+export async function createLocalItem(listId: string, name: string, targetCount: number): Promise<string> {
+	console.log("Creating local item:", name, "in list:", listId);
+	const database = await getLocalDb();
+	const id = crypto.randomUUID();
+	const insertStmt = database.prepare(
+		"INSERT INTO items (id, list_id, name, target_count, owned_count, created_at, updated_at) VALUES (?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+	);
+	insertStmt.bind([id, listId, name, targetCount]);
+	insertStmt.step();
+	insertStmt.free();
+	persistLocalDb();
+	return id;
+}
