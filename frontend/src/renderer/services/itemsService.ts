@@ -22,6 +22,13 @@ export const updateItem = async (itemId: string, name: string, target_count: num
     return res.data;
 };
 
+export const updateItemOwned = async (itemId: string, owned_count: number) => {
+    const res = await api.patch(`/api/items/${itemId}/owned`, {
+        owned_count
+    });
+    return res.data;
+};
+
 export const deleteItem = async (itemId: string) => {
     const res = await api.delete(`/api/items/${itemId}`);
     return res.data;
