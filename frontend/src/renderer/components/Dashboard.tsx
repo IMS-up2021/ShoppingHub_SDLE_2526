@@ -6,7 +6,7 @@ import {
 import SettingsIcon from "@mui/icons-material/Settings";
 import { getLists, createList, upsertServerList } from "../services/listsService";
 import { getItems, createItem, upsertServerItem } from "../services/itemsService";
-import { getLocalDb, getLocalListsTable, upsertLocalItem, upsertLocalList, upsertLocalListUser } from "../db/localDb";
+import { getLocalDb, getLocalListsTable, getLocalItemsFromList, upsertLocalItem, upsertLocalList, upsertLocalListUser } from "../db/localDb";
 import { getServerUserData, getLocalUserData } from "../services/userService";
 import { getOnlineStatus } from "../services/onlineStatus";
 
@@ -32,29 +32,29 @@ const Dashboard: React.FC = () => {
   /** Load Lists */
   const loadLists = async () => {
     try {
-      const data = await getLists();
-      setLists(data);
+      await getLocalDb();
+      const localLists = getLocalListsTable();
+      setLists(localLists);
 
-      if (data.length > 0 && !selectedListId) {
-        setSelectedListId(data[0].id);
+      if (localLists.length > 0 && !selectedListId) {
+        setSelectedListId(localLists[0].id);
       }
-    } catch (err) {
-      console.error("Error loading lists:", err);
+    } catch (localErr) {
+      console.error("Error loading lists from local DB:", localErr);
     }
+  
   };
 
   /** Load Items */
   const loadItems = async (listId: string) => {
     try {
-      const data = await getItems(listId);
-      setItems(data);
-    } catch (err) {
-      console.error("Error loading items:", err);
+      await getLocalDb();
+      const localItems = getLocalItemsFromList(listId);
+      setItems(localItems);
+    } catch (localErr) {
+      console.error("Error loading items from local DB:", localErr);
     }
   };
-
-  useEffect(() => { loadLists(); }, []);
-  useEffect(() => { if (selectedListId) loadItems(selectedListId); }, [selectedListId]);
 
   // Runs once on mount; guard against React StrictMode double-invocation
   const loggedOnceRef = useRef(false);
@@ -64,7 +64,7 @@ const Dashboard: React.FC = () => {
     (async () => {
       try {
 
-        let serverData;
+        let serverData = null;
 
         if(online) {
           console.log("Online: true");
@@ -122,6 +122,10 @@ const Dashboard: React.FC = () => {
 
   }, []);
 
+
+  
+  useEffect(() => { loadLists(); }, []);
+  useEffect(() => { if (selectedListId) loadItems(selectedListId); }, [selectedListId]);
   /** Create List */
   const handleCreateList = async () => {
     if (!newListName.trim()) return;

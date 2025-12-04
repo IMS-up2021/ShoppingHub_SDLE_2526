@@ -73,6 +73,16 @@ export function getLocalListsTable(): any[] {
     });
 }
 
+export function getLocalItemsFromList(listId: string): any[] {
+	if (!db) throw new Error("Database not initialized.");
+	const stmt = db.prepare("SELECT * FROM items WHERE list_id = ?");
+	stmt.bind([listId]);
+	const items: any[] = [];
+	while (stmt.step()) items.push(stmt.getAsObject());
+	stmt.free();
+	return items;
+}
+
 export function getLocalUserById(id: string): any | null {
 	if (!db) throw new Error("Database not initialized.");
 	const stmt = db.prepare("SELECT * FROM users WHERE id = ?");
