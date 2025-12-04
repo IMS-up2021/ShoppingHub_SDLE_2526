@@ -17,3 +17,10 @@ export const createItem = async (
     });
     return res.data;
 };
+
+export const deleteItem = async (itemId: string) => {
+    const res = await api.delete("/api/items", {
+        data: { id: itemId }
+    });
+    return res.data;
+};

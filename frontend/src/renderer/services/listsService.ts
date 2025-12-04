@@ -9,3 +9,8 @@ export const createList = async (name: string) => {
     const res = await api.post("/api/lists", { name });
     return res.data;
 };
+
+export const deleteList = async (id: string) => {
+  const res = await api.delete(`/api/lists/${id}`);
+  return res.data;
+};
