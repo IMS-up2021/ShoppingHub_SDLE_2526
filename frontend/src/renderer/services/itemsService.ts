@@ -5,11 +5,7 @@ export const getItems = async (listId: string) => {
     return res.data;
 };
 
-export const createItem = async (
-    listId: string,
-    name: string,
-    target_count: number
-) => {
+export const createItem = async (listId: string, name: string, target_count: number) => {
     const res = await api.post("/api/items", {
         list_id: listId,
         name,
@@ -19,6 +15,6 @@ export const createItem = async (
 };
 
 export const deleteItem = async (itemId: string) => {
-  const res = await api.delete(`/api/items/${itemId}`);
-  return res.data;
+    const res = await api.delete(`/api/items/${itemId}`);
+    return res.data;
 };

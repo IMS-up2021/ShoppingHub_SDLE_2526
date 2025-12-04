@@ -65,19 +65,19 @@ const Dashboard: React.FC = () => {
   /* ---------------- DELETE ---------------- */
   const handleDeleteList = async (id: string) => {
     try {
-      await deleteList(id);
+      await deleteList(id); // Calls the API
       
-      // Update List State
+      // 1. Remove the list from the sidebar
       setLists(prev => prev.filter(l => l.id !== id));
       
-      // If the deleted list was selected, clear the selection AND the items
+      // 2. If the deleted list was the one currently open on screen:
       if (selectedListId === id) {
-        setSelectedListId(null);
-        setItems([]); // <--- IMPORTANT: Clear items from view
+        setSelectedListId(null); // Deselect it
+        setItems([]);            // Clear the items from the view
       }
     } catch (error) {
-      console.error("Failed to delete list:", error);
-      alert("Erro ao deletar lista. Tente novamente.");
+      console.error("Error deleting list:", error);
+      alert("Não foi possível deletar a lista.");
     }
   };
 
