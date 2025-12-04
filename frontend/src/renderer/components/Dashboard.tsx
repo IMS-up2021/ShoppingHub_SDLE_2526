@@ -116,7 +116,6 @@ const Dashboard: React.FC = () => {
     try {
       await deleteList(id);
       setLists(prev => prev.filter(l => l.id !== id));
-      // If deleted list was selected, clear selection
       if (selectedListId === id) {
         setSelectedListId(null);
         setItems([]);
