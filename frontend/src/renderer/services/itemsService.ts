@@ -14,6 +14,14 @@ export const createItem = async (listId: string, name: string, target_count: num
     return res.data;
 };
 
+export const updateItem = async (itemId: string, name: string, target_count: number) => {
+    const res = await api.put(`/api/items/${itemId}`, {
+        name,
+        target_count
+    });
+    return res.data;
+};
+
 export const deleteItem = async (itemId: string) => {
     const res = await api.delete(`/api/items/${itemId}`);
     return res.data;
