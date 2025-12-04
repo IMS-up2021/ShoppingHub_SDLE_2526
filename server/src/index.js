@@ -163,6 +163,38 @@ app.post("/api/lists", authMiddleware, async (req, res) => {
     }
 });
 
+app.delete("/api/lists/:id", authMiddleware, async (req, res) => {
+  const { id } = req.params;
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    // 1. Delete items belonging to this list
+    await client.query("DELETE FROM items WHERE list_id = $1", [id]);
+
+    // 2. Delete the list itself (verifying ownership)
+    const { rowCount } = await client.query(
+      "DELETE FROM shopping_lists WHERE id = $1 AND owner_id = $2",
+      [id, req.user.id]
+    );
+
+    if (rowCount === 0) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "Lista não encontrada ou sem permissão." });
+    }
+
+    await client.query("COMMIT");
+    res.json({ message: "Lista deletada com sucesso." });
+
+  } catch (err) {
+    await client.query("ROLLBACK");
+    console.error("Delete list error:", err);
+    res.status(500).json({ error: "Erro ao deletar lista." });
+  } finally {
+    client.release();
+  }
+});
 /* ------------------------------------------
    ITEMS
 ------------------------------------------- */
@@ -199,6 +231,30 @@ app.post("/api/items", authMiddleware, async (req, res) => {
         res.status(500).json({ error: "Erro ao criar item." });
     }
 });
+
+app.delete("/api/items/:id", authMiddleware, async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    // Only delete the item if the parent list belongs to the authenticated user
+    const { rowCount } = await pool.query(
+      `DELETE FROM items 
+       WHERE id = $1 
+       AND list_id IN (SELECT id FROM shopping_lists WHERE owner_id = $2)`,
+      [id, req.user.id]
+    );
+
+    if (rowCount === 0) {
+      return res.status(404).json({ error: "Item não encontrado ou sem permissão." });
+    }
+
+    res.json({ message: "Item deletado com sucesso." });
+  } catch (err) {
+    console.error("Delete item error:", err);
+    res.status(500).json({ error: "Erro ao deletar item." });
+  }
+});
+
 
 /* ------------------------------------------
    SERVER START

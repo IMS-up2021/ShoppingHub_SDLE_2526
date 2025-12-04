@@ -19,8 +19,6 @@ export const createItem = async (
 };
 
 export const deleteItem = async (itemId: string) => {
-    const res = await api.delete("/api/items", {
-        data: { id: itemId }
-    });
-    return res.data;
+  const res = await api.delete(`/api/items/${itemId}`);
+  return res.data;
 };

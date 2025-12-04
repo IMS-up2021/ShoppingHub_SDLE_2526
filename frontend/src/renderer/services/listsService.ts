@@ -10,7 +10,7 @@ export const createList = async (name: string) => {
     return res.data;
 };
 
-export const deleteList = async (id: string) => {
-  const res = await api.delete(`/api/lists/${id}`);
+export const deleteList = async (listId: string) => {
+  const res = await api.delete(`/api/lists/${listId}`);
   return res.data;
 };

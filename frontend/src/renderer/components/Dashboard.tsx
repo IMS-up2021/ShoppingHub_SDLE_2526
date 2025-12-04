@@ -20,6 +20,7 @@ const Dashboard: React.FC = () => {
   const [newItemName, setNewItemName] = useState("");
   const [newItemTarget, setNewItemTarget] = useState(1);
 
+  /* ---------------- LOAD DATA ---------------- */
   const loadLists = async () => {
     try {
       const data = await getLists();
@@ -42,40 +43,62 @@ const Dashboard: React.FC = () => {
   useEffect(() => { loadLists(); }, []);
   useEffect(() => { if (selectedListId) loadItems(selectedListId); }, [selectedListId]);
 
+  /* ---------------- CREATE ---------------- */
   const handleCreateList = async () => {
     if (!newListName.trim()) return;
-    await createList(newListName);
+    const created = await createList(newListName);
+    setLists(prev => [...prev, created]);
     setNewListName("");
     setNewListOpen(false);
-    await loadLists();
+    setSelectedListId(created.id);
   };
 
   const handleCreateItem = async () => {
     if (!newItemName.trim() || !selectedListId) return;
-    await createItem(selectedListId, newItemName, newItemTarget);
+    const created = await createItem(selectedListId, newItemName, newItemTarget);
+    setItems(prev => [...prev, created]);
     setNewItemName("");
     setNewItemTarget(1);
     setNewItemOpen(false);
-    await loadItems(selectedListId);
   };
 
+  /* ---------------- DELETE ---------------- */
   const handleDeleteList = async (id: string) => {
-    await deleteList(id);
-    if (selectedListId === id) setSelectedListId(null);
-    await loadLists();
+    try {
+      await deleteList(id);
+      
+      // Update List State
+      setLists(prev => prev.filter(l => l.id !== id));
+      
+      // If the deleted list was selected, clear the selection AND the items
+      if (selectedListId === id) {
+        setSelectedListId(null);
+        setItems([]); // <--- IMPORTANT: Clear items from view
+      }
+    } catch (error) {
+      console.error("Failed to delete list:", error);
+      alert("Erro ao deletar lista. Tente novamente.");
+    }
   };
 
   const handleDeleteItem = async (id: string) => {
-    await deleteItem(id);
-    if (selectedListId) await loadItems(selectedListId);
+    try {
+      await deleteItem(id);
+      setItems(prev => prev.filter(it => it.id !== id));
+    } catch (error) {
+      console.error("Failed to delete item:", error);
+      alert("Erro ao deletar item.");
+    }
   };
 
-  const filteredLists = lists.filter((l) => l.name.toLowerCase().includes(search));
-  const filteredItems = items.filter((it) => it.name.toLowerCase().includes(search));
+  /* ---------------- FILTER ---------------- */
+  const filteredLists = lists.filter(l => l.name.toLowerCase().includes(search));
+  const filteredItems = items.filter(it => it.name.toLowerCase().includes(search));
 
   return (
     <Box display="flex" flexDirection="column" minHeight="100vh">
 
+      {/* HEADER */}
       <Box display="flex" alignItems="center" justifyContent="space-between" p={2} sx={{ bgcolor: 'white', borderRadius: 2, m: 2 }}>
         <Typography variant="h5" fontWeight="700">ShoppingHub</Typography>
         <Box display="flex" alignItems="center" gap={2}>
@@ -90,17 +113,27 @@ const Dashboard: React.FC = () => {
         </Box>
       </Box>
 
+      {/* MAIN */}
       <Box display="flex" gap={2} p={2}>
 
+        {/* LISTS */}
         <Paper sx={{ flex: 1, p: 2 }}>
           <Typography variant="h6" mb={2}>Minhas listas</Typography>
           <List>
-            {filteredLists.map((l) => (
+            {filteredLists.map(l => (
               <ListItem key={l.id}>
                 <Paper
                   onClick={() => setSelectedListId(l.id)}
                   variant="outlined"
-                  sx={{ width: "100%", p: 2, cursor: "pointer", display: 'flex', justifyContent: 'space-between', alignItems: 'center', bgcolor: selectedListId === l.id ? "#e6ffe6" : "#fff" }}
+                  sx={{
+                    width: "100%",
+                    p: 2,
+                    cursor: "pointer",
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    bgcolor: selectedListId === l.id ? "#e6ffe6" : "#fff"
+                  }}
                 >
                   <span>{l.name}</span>
                   <IconButton
@@ -113,19 +146,19 @@ const Dashboard: React.FC = () => {
               </ListItem>
             ))}
           </List>
-
           <Divider sx={{ my: 2 }} />
           <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => setNewListOpen(true)}>
             + Adicionar nova lista
           </Button>
         </Paper>
 
+        {/* ITEMS */}
         <Paper sx={{ flex: 2, p: 2 }}>
           {selectedListId ? (
             <>
               <Typography variant="h6" mb={2}>Itens da lista</Typography>
               <List>
-                {filteredItems.map((it) => (
+                {filteredItems.map(it => (
                   <ListItem key={it.id}>
                     <Paper
                       variant="outlined"
@@ -142,7 +175,6 @@ const Dashboard: React.FC = () => {
                   </ListItem>
                 ))}
               </List>
-
               <Divider sx={{ my: 2 }} />
               <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => setNewItemOpen(true)}>
                 + Adicionar item
@@ -155,6 +187,7 @@ const Dashboard: React.FC = () => {
 
       </Box>
 
+      {/* DIALOGS */}
       <Dialog open={newListOpen} onClose={() => setNewListOpen(false)}>
         <DialogTitle>Nova lista</DialogTitle>
         <DialogContent>
