@@ -3,6 +3,7 @@ import { Box, Typography, TextField, Button, Paper, Link } from '@mui/material'
 import AccountCircleIcon from '@mui/icons-material/AccountCircle'
 import { useNavigate } from 'react-router-dom'
 import axios from 'axios'
+import { clearLocalDb } from '@/db/localDb'
 
 const LoginPage: React.FC = () => {
   const navigate = useNavigate()
@@ -19,6 +20,9 @@ const LoginPage: React.FC = () => {
         email,
         password
       });
+
+      // Clear local DB to avoid cross-user data
+      clearLocalDb()
 
       // Save token
       localStorage.setItem("token", res.data.token)

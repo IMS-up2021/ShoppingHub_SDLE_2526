@@ -19,6 +19,8 @@ export async function getLocalDb(): Promise<Database> {
 	if (stored) {
 		const bytes = Uint8Array.from(atob(stored), (c) => c.charCodeAt(0));
 		db = new SQL.Database(bytes);
+		// Ensure foreign key constraints are enforced for restored connections
+		db.exec("PRAGMA foreign_keys = ON;");
 		return db;
 	}
 
@@ -27,6 +29,8 @@ export async function getLocalDb(): Promise<Database> {
 	const initSql = await resp.text();
 
 	db = new SQL.Database();
+	// init.sql already contains PRAGMA foreign_keys = ON; but we enforce explicitly too
+	db.exec("PRAGMA foreign_keys = ON;");
 	db.exec(initSql);
 
 	const data = db.export();
@@ -216,4 +220,22 @@ export async function createLocalItem(listId: string, name: string, targetCount:
 	insertStmt.free();
 	persistLocalDb();
 	return id;
+}
+
+export async function deleteLocalItem(itemId: string): Promise<void> {
+	const database = await getLocalDb();
+	const stmt = database.prepare("DELETE FROM items WHERE id = ?");
+	stmt.bind([itemId]);
+	stmt.step();
+	stmt.free();
+	persistLocalDb();
+}
+
+export async function deleteLocalList(listId: string): Promise<void> {
+	const database = await getLocalDb();
+	const stmt = database.prepare("DELETE FROM shopping_lists WHERE id = ?");
+	stmt.bind([listId]);
+	stmt.step();
+	stmt.free();
+	persistLocalDb();
 }

@@ -6,7 +6,7 @@ import {
 import SettingsIcon from "@mui/icons-material/Settings";
 import { getLists, createList, upsertServerList } from "../services/listsService";
 import { getItems, createItem, upsertServerItem } from "../services/itemsService";
-import { getLocalDb, getLocalListsTable, getLocalItemsFromList, createLocalList, createLocalItem, upsertLocalItem, upsertLocalList, upsertLocalListUser } from "../db/localDb";
+import { getLocalDb, getLocalListsTable, getLocalItemsFromList, createLocalList, createLocalItem, upsertLocalItem, upsertLocalList, upsertLocalListUser, deleteLocalItem, deleteLocalList } from "../db/localDb";
 import { getServerUserData, getLocalUserData, getServerUser } from "../services/userService";
 import { getOnlineStatus, setOnlineStatus } from "../services/onlineStatus";
 
@@ -62,56 +62,102 @@ const Dashboard: React.FC = () => {
   };
 
   const syncDbs = async () => {
-          try {
+    try {
 
-        let serverData = null;
-        const isOnline = getOnlineStatus();
-
-        if(isOnline) {
-          serverData = await getServerUserData();
-        }
+      const isOnline = getOnlineStatus();
         
-        let localData = await getLocalUserData();
+      if(!isOnline) {
+        setOnlineUI(false);
+        return;
+      }
 
-        // Merge by id using updated_at (last-write-wins)
-        const mergeById = <T extends { id: string; updated_at?: string }>(a: T[], b: T[]) => {
-          const map = new Map<string, T>();
-          for (const x of a) map.set(x.id, x);
-          for (const y of b) {
-            const existing = map.get(y.id);
-            if (!existing) { map.set(y.id, y); continue; }
-            const ua = existing.updated_at ? Date.parse(existing.updated_at) : -1;
-            const ub = y.updated_at ? Date.parse(y.updated_at) : -1;
-            map.set(y.id, (ub >= ua) ? y : existing);
-          }
-          return Array.from(map.values());
-        };
+      let serverData = await getServerUserData();
+        
+        
+      let localData = await getLocalUserData();
 
-        if(isOnline) {
-          const mergedLists = mergeById(localData.allLists, serverData.allLists);
-          const mergedItems = mergeById(localData.allItems, serverData.allItems);
+      // Build maps for quick lookup
+      const serverListsMap = new Map<string, any>(serverData!.allLists.map((l: any) => [l.id, l]));
+      const localListsMap = new Map<string, any>(localData.allLists.map((l: any) => [l.id, l]));
+      const serverItemsMap = new Map<string, any>(serverData!.allItems.map((i: any) => [i.id, i]));
+      const localItemsMap = new Map<string, any>(localData.allItems.map((i: any) => [i.id, i]));
 
-          // Apply merged result to both stores
-          await getLocalDb();
-          for (const list of mergedLists) {
-            await upsertLocalList(list);
-            await upsertServerList(list);
-          }
-          // Ensure local list_users has memberships for shared lists from server
-          for (const shared of serverData.sharedLists) {
-            await upsertLocalListUser({ list_id: shared.id, user_id: serverData.userId });
-          }
-          for (const item of mergedItems) {
-            await upsertLocalItem(item);
-            await upsertServerItem(item);
-          }
+      // Ensure DB is initialized before local mutations
+      await getLocalDb();
 
-          setSyncedUI(true);
+      // Lists: apply merge with special rule when missing on server
+      const listIds = new Set<string>([...localListsMap.keys(), ...serverListsMap.keys()]);
+      for (const id of listIds) {
+        const localList = localListsMap.get(id);
+        const serverList = serverListsMap.get(id);
+
+        if (localList && !serverList) {
+          // Only add to server if locally marked as 'created'; else delete locally
+          if ((localList.sync_status ?? '').toLowerCase() === 'created') {
+            await upsertServerList(localList);
+            await upsertLocalList(localList); // will mark as synced
+          } else {
+            await deleteLocalList(id);
+          }
+          continue;
         }
 
-      } catch (err) {
-        console.error("Failed to retrieve user data:", err);
+        if (!localList && serverList) {
+          await upsertLocalList(serverList);
+          continue;
+        }
+
+        if (localList && serverList) {
+          // last-write-wins
+          const ua = localList.updated_at ? Date.parse(localList.updated_at) : -1;
+          const ub = serverList.updated_at ? Date.parse(serverList.updated_at) : -1;
+          const newer = ub >= ua ? serverList : localList;
+          await upsertLocalList(newer);
+          await upsertServerList(newer);
+        }
       }
+
+      // Ensure local list_users has memberships for shared lists from server
+      for (const shared of serverData!.sharedLists) {
+        await upsertLocalListUser({ list_id: shared.id, user_id: serverData!.userId });
+      }
+
+      // Items: apply merge with special rule when missing on server
+      const itemIds = new Set<string>([...localItemsMap.keys(), ...serverItemsMap.keys()]);
+      for (const id of itemIds) {
+        const localItem = localItemsMap.get(id);
+        const serverItem = serverItemsMap.get(id);
+
+        if (localItem && !serverItem) {
+          if ((localItem.sync_status ?? '').toLowerCase() === 'created') {
+            await upsertServerItem(localItem);
+            await upsertLocalItem(localItem); // mark as synced
+          } else {
+            await deleteLocalItem(id);
+          }
+          continue;
+        }
+
+        if (!localItem && serverItem) {
+          await upsertLocalItem(serverItem);
+          continue;
+        }
+
+        if (localItem && serverItem) {
+          const ua = localItem.updated_at ? Date.parse(localItem.updated_at) : -1;
+          const ub = serverItem.updated_at ? Date.parse(serverItem.updated_at) : -1;
+          const newer = ub >= ua ? serverItem : localItem;
+          await upsertLocalItem(newer);
+          await upsertServerItem(newer);
+        }
+      }
+
+      setSyncedUI(true);
+      
+
+    } catch (err) {
+      console.error("Failed to retrieve user data:", err);
+    }
 
   };
 
@@ -125,6 +171,14 @@ const Dashboard: React.FC = () => {
       if (localLists.length > 0 && !selectedListId) {
         setSelectedListId(localLists[0].id);
       }
+
+      if (selectedListId && localLists.length > 0) {
+        const exists = localLists.some((l) => l.id === selectedListId);
+        if (!exists) {
+          setSelectedListId(localLists[0].id);
+        }
+      }
+
     } catch (localErr) {
       console.error("Error loading lists from local DB:", localErr);
     }
@@ -142,13 +196,22 @@ const Dashboard: React.FC = () => {
     }
   };
 
-  // Runs once on mount; guard against React StrictMode double-invocation
-  const loggedOnceRef = useRef(false);
+  // Initial load: run once on mount to sync and load lists
   useEffect(() => {
-    if (loggedOnceRef.current) return;
-    loggedOnceRef.current = true;
-    syncDbs();
+    (async () => {
+      await syncDbs();
+      await loadLists();
+    })();
   }, []);
+
+  // Whenever selected list changes, load its items
+  useEffect(() => {
+    (async () => {
+      if (selectedListId) {
+        await loadItems(selectedListId);
+      }
+    })();
+  }, [selectedListId]);
 
   // Periodic sync when online only
   useEffect(() => {
@@ -160,9 +223,6 @@ const Dashboard: React.FC = () => {
   }, []);
 
 
-  
-  useEffect(() => { loadLists(); }, []);
-  useEffect(() => { if (selectedListId) loadItems(selectedListId); }, [selectedListId]);
   /** Create List */
   const handleCreateList = async () => {
     if (!newListName.trim()) return;

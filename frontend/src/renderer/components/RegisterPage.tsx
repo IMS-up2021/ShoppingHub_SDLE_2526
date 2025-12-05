@@ -3,6 +3,7 @@ import { Box, Button, TextField, Typography, Link, Paper } from "@mui/material";
 import AccountCircleIcon from '@mui/icons-material/AccountCircle'
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
+import { clearLocalDb } from '@/db/localDb'
 
 export default function RegisterPage() {
   const navigate = useNavigate();
@@ -40,6 +41,9 @@ export default function RegisterPage() {
         email: form.email,
         password: form.password
       });
+
+      // Clear local DB to avoid leftover data
+      clearLocalDb()
 
       // Save token from backend auto-login
       localStorage.setItem("token", res.data.token);
