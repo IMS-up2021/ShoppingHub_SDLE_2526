@@ -5,11 +5,7 @@ export const getItems = async (listId: string) => {
     return res.data;
 };
 
-export const createItem = async (
-    listId: string,
-    name: string,
-    target_count: number
-) => {
+export const createItem = async (listId: string, name: string, target_count: number) => {
     const res = await api.post("/api/items", {
         list_id: listId,
         name,
@@ -27,5 +23,25 @@ export const upsertServerItem = async (item: {
     updated_at?: string;
 }) => {
     const res = await api.post("/api/items/upsert", item);
+    return res.data;
+};
+
+export const updateItem = async (itemId: string, name: string, target_count: number) => {
+    const res = await api.put(`/api/items/${itemId}`, {
+        name,
+        target_count
+    });
+    return res.data;
+};
+
+export const updateItemOwned = async (itemId: string, owned_count: number) => {
+    const res = await api.patch(`/api/items/${itemId}/owned`, {
+        owned_count
+    });
+    return res.data;
+};
+
+export const deleteItem = async (itemId: string) => {
+    const res = await api.delete(`/api/items/${itemId}`);
     return res.data;
 };

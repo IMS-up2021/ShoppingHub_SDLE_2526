@@ -180,6 +180,29 @@ app.post("/api/lists", authMiddleware, async (req, res) => {
     }
 });
 
+app.delete("/api/lists/:id", authMiddleware, async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    // We do NOT need to delete items manually.
+    // The database "ON DELETE CASCADE" handles it automatically.
+    
+    const { rowCount } = await pool.query(
+      "DELETE FROM shopping_lists WHERE id = $1 AND owner_id = $2",
+      [id, req.user.id]
+    );
+
+    if (rowCount === 0) {
+      return res.status(404).json({ error: "Lista não encontrada ou sem permissão." });
+    }
+
+    res.json({ message: "Lista deletada com sucesso." });
+  } catch (err) {
+    console.error("Delete list error:", err);
+    res.status(500).json({ error: "Erro ao deletar lista." });
+  }
+});
+
 /* ------------------------------------------
    ITEMS
 ------------------------------------------- */
@@ -216,6 +239,80 @@ app.post("/api/items", authMiddleware, async (req, res) => {
         res.status(500).json({ error: "Erro ao criar item." });
     }
 });
+
+// UPDATE ITEM
+app.put("/api/items/:id", authMiddleware, async (req, res) => {
+    const { id } = req.params;
+    const { name, target_count } = req.body;
+
+    try {
+        const { rows, rowCount } = await pool.query(
+            `UPDATE items 
+             SET name = $1, target_count = $2
+             WHERE id = $3 
+             AND list_id IN (SELECT id FROM shopping_lists WHERE owner_id = $4)
+             RETURNING *`,
+            [name, target_count, id, req.user.id]
+        );
+
+        if (rowCount === 0) {
+            return res.status(404).json({ error: "Item não encontrado ou sem permissão." });
+        }
+
+        res.json(rows[0]);
+    } catch (err) {
+        console.error("Update item details error:", err);
+        res.status(500).json({ error: "Erro ao atualizar item." });
+    }
+});
+
+app.patch("/api/items/:id/owned", authMiddleware, async (req, res) => {
+    const { id } = req.params;
+    const { owned_count } = req.body; 
+
+    try {
+        const { rows, rowCount } = await pool.query(
+            `UPDATE items 
+             SET owned_count = $1 
+             WHERE id = $2 
+             AND list_id IN (SELECT id FROM shopping_lists WHERE owner_id = $3)
+             RETURNING *`,
+            [owned_count, id, req.user.id]
+        );
+
+        if (rowCount === 0) {
+            return res.status(404).json({ error: "Item não encontrado ou sem permissão." });
+        }
+
+        res.json(rows[0]);
+    } catch (err) {
+        console.error("Update status error:", err);
+        res.status(500).json({ error: "Erro ao atualizar status." });
+    }
+});
+
+app.delete("/api/items/:id", authMiddleware, async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const { rowCount } = await pool.query(
+      `DELETE FROM items 
+       WHERE id = $1 
+       AND list_id IN (SELECT id FROM shopping_lists WHERE owner_id = $2)`,
+      [id, req.user.id]
+    );
+
+    if (rowCount === 0) {
+      return res.status(404).json({ error: "Item não encontrado ou sem permissão." });
+    }
+
+    res.json({ message: "Item deletado com sucesso." });
+  } catch (err) {
+    console.error("Delete item error:", err);
+    res.status(500).json({ error: "Erro ao deletar item." });
+  }
+});
+
 
 /* ------------------------------------------
    UPSERT (Lists, Items)

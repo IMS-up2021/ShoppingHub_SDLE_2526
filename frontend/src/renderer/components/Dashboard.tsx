@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Box, Typography, TextField, Button, Paper, List, ListItem, Divider,
-  Dialog, DialogTitle, DialogContent, DialogActions
+  Dialog, DialogTitle, DialogContent, DialogActions, IconButton, Checkbox
 } from "@mui/material";
 import SettingsIcon from "@mui/icons-material/Settings";
-import { getLists, createList, upsertServerList } from "../services/listsService";
-import { getItems, createItem, upsertServerItem } from "../services/itemsService";
+import DeleteIcon from "@mui/icons-material/Delete";
+import EditIcon from "@mui/icons-material/Edit";
+import { getLists, createList, deleteList, upsertServerList } from "../services/listsService";
+import { getItems, createItem, deleteItem, updateItem, updateItemOwned, upsertServerItem } from "../services/itemsService";
 import { getLocalDb, getLocalListsTable, getLocalItemsFromList, createLocalList, createLocalItem, upsertLocalItem, upsertLocalList, upsertLocalListUser, deleteLocalItem, deleteLocalList } from "../db/localDb";
 import { getServerUserData, getLocalUserData, getServerUser } from "../services/userService";
 import { getOnlineStatus, setOnlineStatus } from "../services/onlineStatus";
@@ -21,16 +23,22 @@ const Dashboard: React.FC = () => {
   const [items, setItems] = useState<any[]>([]);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
 
-  // SEARCH
   const [search, setSearch] = useState("");
 
-  // Dialogs
+  // Create List State
   const [newListOpen, setNewListOpen] = useState(false);
   const [newListName, setNewListName] = useState("");
 
+  // Create Item State
   const [newItemOpen, setNewItemOpen] = useState(false);
   const [newItemName, setNewItemName] = useState("");
   const [newItemTarget, setNewItemTarget] = useState(1);
+
+  // Edit Item State
+  const [editItemOpen, setEditItemOpen] = useState(false);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [editItemName, setEditItemName] = useState("");
+  const [editItemTarget, setEditItemTarget] = useState(1);
 
   const trySync = async () => {
     // prevent overlapping syncs
@@ -185,7 +193,6 @@ const Dashboard: React.FC = () => {
   
   };
 
-  /** Load Items */
   const loadItems = async (listId: string) => {
     try {
       await getLocalDb();
@@ -223,37 +230,106 @@ const Dashboard: React.FC = () => {
   }, []);
 
 
-  /** Create List */
+  /* ---------------- HANDLERS: CREATE ---------------- */
   const handleCreateList = async () => {
     if (!newListName.trim()) return;
+    try {
+      const created = await createLocalList(newListName);
+      setNewListName("");
+      setNewListOpen(false);
+      await loadLists();
+      setSelectedListId(created);
+      setItems([]);
+    } catch (err) {
+      console.error("Error creating list:", err);
+    }
 
-    await createLocalList(newListName);
-    setNewListName("");
-    setNewListOpen(false);
-    await loadLists();
     setSyncedUI(false);
   };
 
-  /** Create Item */
   const handleCreateItem = async () => {
     if (!newItemName.trim() || !selectedListId) return;
-
-    await createLocalItem(selectedListId, newItemName, newItemTarget);
-    setNewItemName("");
-    setNewItemTarget(1);
-    setNewItemOpen(false);
-    await loadItems(selectedListId);
-    setSyncedUI(false);
+    try {
+      await createLocalItem(selectedListId, newItemName, newItemTarget);
+      setNewItemName("");
+      setNewItemTarget(1);
+      setNewItemOpen(false);
+      await loadItems(selectedListId);
+      setSyncedUI(false);
+    } catch (err) {
+      console.error("Error creating item:", err);
+    }
   };
 
-  /** FILTERING */
-  const filteredLists = lists.filter((l) =>
-    l.name.toLowerCase().includes(search)
-  );
+  /* ---------------- HANDLERS: EDIT ---------------- */
+  const handleOpenEdit = (item: any) => {
+    setEditingItemId(item.id);
+    setEditItemName(item.name);
+    setEditItemTarget(item.target_count);
+    setEditItemOpen(true);
+  };
 
-  const filteredItems = items.filter((it) =>
-    it.name.toLowerCase().includes(search)
-  );
+  const handleUpdateItem = async () => {
+    if (!editingItemId || !editItemName.trim()) return;
+    try {
+      const updated = await updateItem(editingItemId, editItemName, editItemTarget);
+      // Update local state immediately
+      setItems(prev => prev.map(item => item.id === editingItemId ? updated : item));
+      setEditItemOpen(false);
+      setEditingItemId(null);
+    } catch (err) {
+      console.error("Error updating item:", err);
+      alert("Erro ao atualizar item.");
+    }
+  };
+
+  /* ---------------- HANDLERS: DELETE ---------------- */
+  const handleDeleteList = async (id: string) => {
+    try {
+      await deleteList(id);
+      setLists(prev => prev.filter(l => l.id !== id));
+      if (selectedListId === id) {
+        setSelectedListId(null);
+        setItems([]);
+      }
+    } catch (err) {
+      console.error("Error deleting list:", err);
+      alert("Erro ao deletar lista.");
+    }
+  };
+
+  const handleDeleteItem = async (id: string) => {
+    try {
+      await deleteItem(id);
+      setItems(prev => prev.filter(it => it.id !== id));
+    } catch (err) {
+      console.error("Error deleting item:", err);
+      alert("Erro ao deletar item.");
+    }
+  };
+
+  /* ---------------- HANDLERS: TOGGLE ACQUIRED ---------------- */
+  const handleToggleItem = async (item: any) => {
+    const isAcquired = item.owned_count >= item.target_count;
+    const newOwnedCount = isAcquired ? 0 : item.target_count;
+
+    try {
+        setItems(prev => prev.map(it => 
+            it.id === item.id 
+            ? { ...it, owned_count: newOwnedCount } 
+            : it
+        ));
+        await updateItemOwned(item.id, newOwnedCount);
+        
+    } catch (err) {
+        console.error("Error toggling item:", err);
+        loadItems(selectedListId!); 
+    }
+  };
+
+  /* ---------------- FILTER ---------------- */
+  const filteredLists = lists.filter(l => l.name.toLowerCase().includes(search));
+  const filteredItems = items.filter(it => it.name.toLowerCase().includes(search));
 
   return (
     <Box display="flex" flexDirection="column" minHeight="100vh">
@@ -261,11 +337,10 @@ const Dashboard: React.FC = () => {
       {/* HEADER */}
       <Box display="flex" alignItems="center" justifyContent="space-between" p={2} sx={{ bgcolor: 'white', borderRadius: 2, m: 2 }}>
         <Typography variant="h5" fontWeight="700">ShoppingHub</Typography>
-
         <Box display="flex" alignItems="center" gap={2}>
           <TextField
             size="small"
-            placeholder="Pesquisar listas, itens..."
+            placeholder="Pesquisar..."
             value={search}
             onChange={(e) => setSearch(e.target.value.toLowerCase())}
           />
@@ -282,90 +357,141 @@ const Dashboard: React.FC = () => {
         </Box>
       </Box>
 
-      {/* MAIN LAYOUT */}
-      <Box display="flex" gap={2} p={2} className="main_container">
+      {/* MAIN CONTENT */}
+      <Box display="flex" gap={2} p={2} flex={1}>
 
-        {/* LISTS PANEL */}
+        {/* --- LISTS PANEL --- */}
         <Paper sx={{ flex: 1, p: 2 }}>
           <Typography variant="h6" mb={2}>Minhas listas</Typography>
-
           <List>
-            {filteredLists.map((l) => (
-              <ListItem
-                key={l.id}
-                onClick={() => setSelectedListId(l.id)}
-                sx={{ cursor: "pointer" }}
-              >
+            {filteredLists.map(l => (
+              <ListItem key={l.id} disablePadding sx={{ mb: 1 }}>
                 <Paper
+                  onClick={() => setSelectedListId(l.id)}
                   variant="outlined"
                   sx={{
-                    width: "100%", p: 2,
+                    width: "100%",
+                    p: 2,
+                    cursor: "pointer",
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
                     bgcolor: selectedListId === l.id ? "#e6ffe6" : "#fff",
+                    borderColor: selectedListId === l.id ? "success.main" : "grey.300"
                   }}
                 >
-                  {l.name}
+                  <Typography noWrap fontWeight={selectedListId === l.id ? "bold" : "normal"}>
+                    {l.name}
+                  </Typography>
+                  <IconButton
+                    onClick={(e) => { 
+                      e.stopPropagation(); 
+                      handleDeleteList(l.id); 
+                    }}
+                    size="small"
+                    sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
+                  >
+                    <DeleteIcon fontSize="small" />
+                  </IconButton>
                 </Paper>
               </ListItem>
             ))}
           </List>
-
           <Divider sx={{ my: 2 }} />
-
-          <Button
-            fullWidth
-            variant="contained"
-            sx={{ bgcolor: "success.main" }}
-            onClick={() => setNewListOpen(true)}
-          >
-            + Adicionar nova lista
+          <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => setNewListOpen(true)}>
+            + Nova lista
           </Button>
         </Paper>
 
-        {/* ITEMS PANEL */}
+        {/* --- ITEMS PANEL --- */}
         <Paper sx={{ flex: 2, p: 2 }}>
           {selectedListId ? (
             <>
-              <Typography variant="h6" mb={2}>Itens da lista</Typography>
-
+              <Typography variant="h6" mb={2}>Itens</Typography>
               <List>
-                {filteredItems.map((it) => (
-                  <ListItem key={it.id}>
-                    <Paper variant="outlined" sx={{ width: "100%", p: 2 }}>
-                      {it.name} — {it.target_count}
-                    </Paper>
-                  </ListItem>
-                ))}
+                {filteredItems.map(it => {
+                  const isAcquired = it.owned_count >= it.target_count;
+                  return (
+                    <ListItem key={it.id} disablePadding sx={{ mb: 1 }}>
+                      <Paper
+                        variant="outlined"
+                        sx={{ 
+                          width: "100%", 
+                          p: 1.5, 
+                          display: 'flex', 
+                          justifyContent: 'space-between', 
+                          alignItems: 'center',
+                          bgcolor: isAcquired ? "#f9f9f9" : "#fff",
+                          borderColor: isAcquired ? "grey.300" : "grey.400"
+                        }}
+                      >
+                        <Box display="flex" alignItems="center" gap={1}>
+                          <Checkbox 
+                            checked={isAcquired}
+                            onChange={() => handleToggleItem(it)}
+                            color="success"
+                          />
+                          <Typography 
+                            variant="body1"
+                            sx={{ 
+                              textDecoration: isAcquired ? 'line-through' : 'none',
+                              color: isAcquired ? 'text.secondary' : 'text.primary',
+                              fontWeight: isAcquired ? 'normal' : '500'
+                            }}
+                          >
+                            {/* REQUESTED FORMAT: NOME - QUANT */}
+                            {it.name} - {it.target_count}
+                          </Typography>
+                        </Box>
+                        
+                        <Box>
+                           <IconButton 
+                             onClick={() => handleOpenEdit(it)} 
+                             sx={{ color: 'grey.500', '&:hover': { color: 'primary.main' } }}
+                           >
+                             <EditIcon />
+                           </IconButton>
+
+                          <IconButton 
+                            onClick={() => handleDeleteItem(it.id)} 
+                            sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
+                          >
+                            <DeleteIcon />
+                          </IconButton>
+                        </Box>
+                      </Paper>
+                    </ListItem>
+                  );
+                })}
+                {filteredItems.length === 0 && (
+                  <Typography color="text.secondary" align="center" mt={4}>
+                    Esta lista está vazia. Adicione um item abaixo.
+                  </Typography>
+                )}
               </List>
-
               <Divider sx={{ my: 2 }} />
-
-              <Button
-                fullWidth
-                variant="contained"
-                sx={{ bgcolor: "success.main" }}
-                onClick={() => setNewItemOpen(true)}
-              >
+              <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => setNewItemOpen(true)}>
                 + Adicionar item
               </Button>
             </>
           ) : (
-            <Typography>Selecione uma lista.</Typography>
+            <Box display="flex" justifyContent="center" alignItems="center" height="100%">
+              <Typography color="text.secondary">Selecione uma lista para ver os itens.</Typography>
+            </Box>
           )}
         </Paper>
 
       </Box>
 
-      {/* ---------------------------------- */}
-      {/*  NEW LIST DIALOG */}
-      {/* ---------------------------------- */}
+      {/* --- DIALOGS --- */}
+      
+      {/* 1. New List */}
       <Dialog open={newListOpen} onClose={() => setNewListOpen(false)}>
         <DialogTitle>Nova lista</DialogTitle>
         <DialogContent>
-          <TextField
-            fullWidth
-            label="Nome da lista"
-            value={newListName}
-            onChange={(e) => setNewListName(e.target.value)}
+          <TextField 
+            autoFocus margin="dense" fullWidth label="Nome da lista" 
+            value={newListName} onChange={(e) => setNewListName(e.target.value)} 
           />
         </DialogContent>
         <DialogActions>
@@ -374,30 +500,43 @@ const Dashboard: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      {/* ---------------------------------- */}
-      {/*  NEW ITEM DIALOG */}
-      {/* ---------------------------------- */}
+      {/* 2. New Item */}
       <Dialog open={newItemOpen} onClose={() => setNewItemOpen(false)}>
         <DialogTitle>Novo item</DialogTitle>
         <DialogContent>
-          <TextField
-            fullWidth
-            label="Nome do item"
-            value={newItemName}
-            onChange={(e) => setNewItemName(e.target.value)}
-            sx={{ mb: 2 }}
+          <TextField 
+            autoFocus margin="dense" fullWidth label="Nome do item" 
+            value={newItemName} onChange={(e) => setNewItemName(e.target.value)} 
+            sx={{ mb: 2 }} 
           />
-          <TextField
-            fullWidth
-            type="number"
-            label="Quantidade alvo"
-            value={newItemTarget}
-            onChange={(e) => setNewItemTarget(Number(e.target.value))}
+          <TextField 
+            fullWidth type="number" label="Quantidade Alvo" 
+            value={newItemTarget} onChange={(e) => setNewItemTarget(Number(e.target.value))} 
           />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setNewItemOpen(false)}>Cancelar</Button>
           <Button variant="contained" onClick={handleCreateItem}>Adicionar</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 3. Edit Item */}
+      <Dialog open={editItemOpen} onClose={() => setEditItemOpen(false)}>
+        <DialogTitle>Editar item</DialogTitle>
+        <DialogContent>
+          <TextField 
+            autoFocus margin="dense" fullWidth label="Nome do item" 
+            value={editItemName} onChange={(e) => setEditItemName(e.target.value)} 
+            sx={{ mb: 2 }} 
+          />
+          <TextField 
+            fullWidth type="number" label="Quantidade Alvo" 
+            value={editItemTarget} onChange={(e) => setEditItemTarget(Number(e.target.value))} 
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setEditItemOpen(false)}>Cancelar</Button>
+          <Button variant="contained" onClick={handleUpdateItem}>Salvar</Button>
         </DialogActions>
       </Dialog>
 
