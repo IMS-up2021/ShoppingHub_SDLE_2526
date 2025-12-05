@@ -243,16 +243,16 @@ app.post("/api/items", authMiddleware, async (req, res) => {
 // UPDATE ITEM
 app.put("/api/items/:id", authMiddleware, async (req, res) => {
     const { id } = req.params;
-    const { name, target_count } = req.body;
+    const { name, owned_count, target_count } = req.body;
 
     try {
         const { rows, rowCount } = await pool.query(
             `UPDATE items 
-             SET name = $1, target_count = $2
-             WHERE id = $3 
-             AND list_id IN (SELECT id FROM shopping_lists WHERE owner_id = $4)
+             SET name = $1, owned_count = $2, target_count = $3
+             WHERE id = $4 
+             AND list_id IN (SELECT id FROM shopping_lists WHERE owner_id = $5)
              RETURNING *`,
-            [name, target_count, id, req.user.id]
+            [name, owned_count, target_count, id, req.user.id]
         );
 
         if (rowCount === 0) {

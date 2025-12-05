@@ -26,9 +26,10 @@ export const upsertServerItem = async (item: {
     return res.data;
 };
 
-export const updateItem = async (itemId: string, name: string, target_count: number) => {
+export const updateItem = async (itemId: string, name: string, owned_count: number, target_count: number) => {
     const res = await api.put(`/api/items/${itemId}`, {
         name,
+        owned_count,
         target_count
     });
     return res.data;

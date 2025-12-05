@@ -8,7 +8,12 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import { getLists, createList, deleteList, upsertServerList } from "../services/listsService";
 import { getItems, createItem, deleteItem, updateItem, updateItemOwned, upsertServerItem } from "../services/itemsService";
-import { getLocalDb, getLocalListsTable, getLocalItemsFromList, createLocalList, createLocalItem, upsertLocalItem, upsertLocalList, upsertLocalListUser, deleteLocalItem, deleteLocalList } from "../db/localDb";
+import { getLocalDb, getLocalListsTable, getLocalItemsFromList, 
+  createLocalList, createLocalItem, 
+  upsertLocalList, upsertLocalItem, upsertLocalListUser, 
+  deleteLocalList, deleteLocalItem, 
+  markDeletedLocalList, markDeletedLocalItem, 
+  updateLocalItem, updateLocalList } from "../db/localDb";
 import { getServerUserData, getLocalUserData, getServerUser } from "../services/userService";
 import { getOnlineStatus, setOnlineStatus } from "../services/onlineStatus";
 
@@ -32,12 +37,14 @@ const Dashboard: React.FC = () => {
   // Create Item State
   const [newItemOpen, setNewItemOpen] = useState(false);
   const [newItemName, setNewItemName] = useState("");
+  const [newItemOwned, setNewItemOwned] = useState(0);
   const [newItemTarget, setNewItemTarget] = useState(1);
 
   // Edit Item State
   const [editItemOpen, setEditItemOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editItemName, setEditItemName] = useState("");
+  const [editItemOwned, setEditItemOwned] = useState(0);
   const [editItemTarget, setEditItemTarget] = useState(1);
 
   const trySync = async () => {
@@ -116,10 +123,24 @@ const Dashboard: React.FC = () => {
         }
 
         if (localList && serverList) {
+
           // last-write-wins
           const ua = localList.updated_at ? Date.parse(localList.updated_at) : -1;
           const ub = serverList.updated_at ? Date.parse(serverList.updated_at) : -1;
           const newer = ub >= ua ? serverList : localList;
+
+          if (newer === localList) {
+            const status = String(localList.sync_status || '').toLowerCase();
+            if (status === 'deleted') {
+              await deleteLocalList(id);
+              try {
+                await deleteList(id);
+              } catch (_) {
+                // ignore if already deleted on server
+              }
+              continue;
+            }
+          }
           await upsertLocalList(newer);
           await upsertServerList(newer);
         }
@@ -155,6 +176,19 @@ const Dashboard: React.FC = () => {
           const ua = localItem.updated_at ? Date.parse(localItem.updated_at) : -1;
           const ub = serverItem.updated_at ? Date.parse(serverItem.updated_at) : -1;
           const newer = ub >= ua ? serverItem : localItem;
+
+            if (newer === localItem) {
+            const status = String(localItem.sync_status || '').toLowerCase();
+            if (status === 'deleted') {
+              await deleteLocalItem(id);
+              try {
+              await deleteItem(id);
+              } catch (_) {
+              // ignore if already deleted on server
+              }
+              continue;
+            }
+            }
           await upsertLocalItem(newer);
           await upsertServerItem(newer);
         }
@@ -240,18 +274,19 @@ const Dashboard: React.FC = () => {
       await loadLists();
       setSelectedListId(created);
       setItems([]);
+      setSyncedUI(false);
     } catch (err) {
       console.error("Error creating list:", err);
     }
 
-    setSyncedUI(false);
   };
 
   const handleCreateItem = async () => {
     if (!newItemName.trim() || !selectedListId) return;
     try {
-      await createLocalItem(selectedListId, newItemName, newItemTarget);
+      await createLocalItem(selectedListId, newItemName, newItemOwned, newItemTarget);
       setNewItemName("");
+      setNewItemOwned(0);
       setNewItemTarget(1);
       setNewItemOpen(false);
       await loadItems(selectedListId);
@@ -265,6 +300,7 @@ const Dashboard: React.FC = () => {
   const handleOpenEdit = (item: any) => {
     setEditingItemId(item.id);
     setEditItemName(item.name);
+    setEditItemOwned(item.owned_count);
     setEditItemTarget(item.target_count);
     setEditItemOpen(true);
   };
@@ -272,11 +308,12 @@ const Dashboard: React.FC = () => {
   const handleUpdateItem = async () => {
     if (!editingItemId || !editItemName.trim()) return;
     try {
-      const updated = await updateItem(editingItemId, editItemName, editItemTarget);
+      const updated = await updateLocalItem(editingItemId, editItemName, editItemOwned, editItemTarget);
       // Update local state immediately
-      setItems(prev => prev.map(item => item.id === editingItemId ? updated : item));
       setEditItemOpen(false);
       setEditingItemId(null);
+      setSyncedUI(false);
+      await loadItems(selectedListId!);
     } catch (err) {
       console.error("Error updating item:", err);
       alert("Erro ao atualizar item.");
@@ -286,12 +323,13 @@ const Dashboard: React.FC = () => {
   /* ---------------- HANDLERS: DELETE ---------------- */
   const handleDeleteList = async (id: string) => {
     try {
-      await deleteList(id);
+      await markDeletedLocalList(id);
       setLists(prev => prev.filter(l => l.id !== id));
       if (selectedListId === id) {
         setSelectedListId(null);
         setItems([]);
       }
+      setSyncedUI(false);
     } catch (err) {
       console.error("Error deleting list:", err);
       alert("Erro ao deletar lista.");
@@ -300,8 +338,9 @@ const Dashboard: React.FC = () => {
 
   const handleDeleteItem = async (id: string) => {
     try {
-      await deleteItem(id);
+      await markDeletedLocalItem(id);
       setItems(prev => prev.filter(it => it.id !== id));
+      setSyncedUI(false);
     } catch (err) {
       console.error("Error deleting item:", err);
       alert("Erro ao deletar item.");
@@ -314,13 +353,9 @@ const Dashboard: React.FC = () => {
     const newOwnedCount = isAcquired ? 0 : item.target_count;
 
     try {
-        setItems(prev => prev.map(it => 
-            it.id === item.id 
-            ? { ...it, owned_count: newOwnedCount } 
-            : it
-        ));
-        await updateItemOwned(item.id, newOwnedCount);
-        
+        await updateLocalItem(item.id, item.name, newOwnedCount, item.target_count);
+        setSyncedUI(false);
+        await loadItems(selectedListId!);
     } catch (err) {
         console.error("Error toggling item:", err);
         loadItems(selectedListId!); 
@@ -440,7 +475,7 @@ const Dashboard: React.FC = () => {
                             }}
                           >
                             {/* REQUESTED FORMAT: NOME - QUANT */}
-                            {it.name} - {it.target_count}
+                            {it.name} - {it.owned_count}/{it.target_count}
                           </Typography>
                         </Box>
                         
@@ -510,6 +545,11 @@ const Dashboard: React.FC = () => {
             sx={{ mb: 2 }} 
           />
           <TextField 
+            fullWidth type="number" label="Quantidade Atual" 
+            value={newItemOwned} onChange={(e) => setNewItemOwned(Number(e.target.value))} 
+            sx={{ mb: 2 }} 
+          />
+          <TextField 
             fullWidth type="number" label="Quantidade Alvo" 
             value={newItemTarget} onChange={(e) => setNewItemTarget(Number(e.target.value))} 
           />
@@ -527,6 +567,11 @@ const Dashboard: React.FC = () => {
           <TextField 
             autoFocus margin="dense" fullWidth label="Nome do item" 
             value={editItemName} onChange={(e) => setEditItemName(e.target.value)} 
+            sx={{ mb: 2 }} 
+          />
+          <TextField 
+            fullWidth type="number" label="Quantidade Atual" 
+            value={editItemOwned} onChange={(e) => setEditItemOwned(Number(e.target.value))} 
             sx={{ mb: 2 }} 
           />
           <TextField 

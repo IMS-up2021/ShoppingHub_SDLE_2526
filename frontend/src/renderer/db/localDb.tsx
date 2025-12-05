@@ -61,7 +61,7 @@ export function clearLocalDb(): void {
 
 export function getLocalListsTable(): any[] {
     if (!db) throw new Error("Database not initialized.");
-    const res = db.exec("SELECT * FROM shopping_lists;");
+    const res = db.exec("SELECT * FROM shopping_lists WHERE sync_status != 'deleted';");
     if (res.length === 0) return [];
     const values = res[0].values;
     const columns = res[0].columns;
@@ -74,9 +74,10 @@ export function getLocalListsTable(): any[] {
     });
 }
 
+
 export function getLocalItemsFromList(listId: string): any[] {
 	if (!db) throw new Error("Database not initialized.");
-	const stmt = db.prepare("SELECT * FROM items WHERE list_id = ?");
+	const stmt = db.prepare("SELECT * FROM items WHERE list_id = ? AND sync_status != 'deleted';");
 	stmt.bind([listId]);
 	const items: any[] = [];
 	while (stmt.step()) items.push(stmt.getAsObject());
@@ -209,13 +210,13 @@ export async function createLocalList(name: string): Promise<string> {
 	return id;
 }
 
-export async function createLocalItem(listId: string, name: string, targetCount: number): Promise<string> {
+export async function createLocalItem(listId: string, name: string, ownedCount: number, targetCount: number): Promise<string> {
 	const database = await getLocalDb();
 	const id = crypto.randomUUID();
 	const insertStmt = database.prepare(
-		"INSERT INTO items (id, list_id, name, target_count, owned_count, created_at, updated_at) VALUES (?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+		"INSERT INTO items (id, list_id, name, target_count, owned_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
 	);
-	insertStmt.bind([id, listId, name, targetCount]);
+	insertStmt.bind([id, listId, name, targetCount, ownedCount]);
 	insertStmt.step();
 	insertStmt.free();
 	persistLocalDb();
@@ -239,3 +240,48 @@ export async function deleteLocalList(listId: string): Promise<void> {
 	stmt.free();
 	persistLocalDb();
 }
+
+export async function markDeletedLocalList(listId: string): Promise<void> {
+	const database = await getLocalDb();
+	const stmt = database.prepare(
+		"UPDATE shopping_lists SET sync_status = 'deleted', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+	);
+	stmt.bind([listId]);
+	stmt.step();
+	stmt.free();
+	persistLocalDb();
+}
+
+export async function markDeletedLocalItem(itemId: string): Promise<void> {
+	const database = await getLocalDb();
+	const stmt = database.prepare(
+		"UPDATE items SET sync_status = 'deleted', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+	);
+	stmt.bind([itemId]);
+	stmt.step();
+	stmt.free();
+	persistLocalDb();
+}
+
+export async function updateLocalList(listId: string, name: string): Promise<void> {
+	const database = await getLocalDb();
+	const stmt = database.prepare(
+		"UPDATE shopping_lists SET name = ?, sync_status = 'pending', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+	);
+	stmt.bind([name, listId]);
+	stmt.step();
+	stmt.free();
+	persistLocalDb();
+}
+
+export async function updateLocalItem(itemId: string, name: string, ownedCount: number, targetCount: number): Promise<void> {
+	const database = await getLocalDb();
+	const stmt = database.prepare(
+		"UPDATE items SET name = ?, owned_count = ?, target_count = ?, sync_status = 'pending', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+	);
+	stmt.bind([name, ownedCount, targetCount, itemId]);
+	stmt.step();
+	stmt.free();
+	persistLocalDb();
+}
+
