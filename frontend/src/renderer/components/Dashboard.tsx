@@ -71,7 +71,7 @@ const Dashboard: React.FC = () => {
     setToast((prev) => ({ ...prev, open: false }));
   };
 
-  const trySync = async () => {
+  const trySync = async (notify: boolean = false) => {
     // prevent overlapping syncs
     // (button clicks or interval won't stack)
     if ((trySync as any)._busy) return;
@@ -86,14 +86,20 @@ const Dashboard: React.FC = () => {
       // If it worked, set online and sync
       await setOnlineStatus(true);
       await setOnlineUI(true);
-      await syncDbs();
+      await syncDbs(false);
       await loadLists();
 
       if (selectedListId) await loadItems(selectedListId);
 
+      if (notify) {
+        showToast("Sincronizado com sucesso.", "success");
+      }
+
     } catch (err) {
       console.error("trySync failed:", err);
-      showToast("Erro ao sincronizar. Tente novamente.", "error");
+      if (notify) {
+        showToast("Erro ao sincronizar. Tente novamente.", "error");
+      }
       setOnlineStatus(false);
       setOnlineUI(false);
     } finally {
@@ -101,7 +107,7 @@ const Dashboard: React.FC = () => {
     }
   };
 
-  const syncDbs = async () => {
+  const syncDbs = async (notifyError: boolean = true) => {
     try {
 
       const isOnline = getOnlineStatus();
@@ -224,7 +230,9 @@ const Dashboard: React.FC = () => {
 
     } catch (err) {
       console.error("Failed to retrieve user data:", err);
-      showToast("Erro ao obter dados do utilizador.", "error");
+      if (notifyError) {
+        showToast("Erro ao obter dados do utilizador.", "error");
+      }
     }
 
   };
@@ -307,6 +315,7 @@ const Dashboard: React.FC = () => {
       setSelectedListId(created);
       setItems([]);
       setSyncedUI(false);
+      showToast("Lista criada localmente. Sincronize para enviar ao servidor.", "success");
     } catch (err) {
       console.error("Error creating list:", err);
       showToast("Erro ao criar lista.", "error");
@@ -324,6 +333,7 @@ const Dashboard: React.FC = () => {
       setNewItemOpen(false);
       await loadItems(selectedListId);
       setSyncedUI(false);
+      showToast("Item criado localmente. Sincronize para enviar ao servidor.", "success");
     } catch (err) {
       console.error("Error creating item:", err);
       showToast("Erro ao criar item.", "error");
@@ -348,9 +358,10 @@ const Dashboard: React.FC = () => {
       setEditingItemId(null);
       setSyncedUI(false);
       await loadItems(selectedListId!);
+      showToast("Item atualizado localmente. Sincronize para enviar ao servidor.", "success");
     } catch (err) {
       console.error("Error updating item:", err);
-      alert("Erro ao atualizar item.");
+      showToast("Erro ao atualizar item.", "error");
     }
   };
 
@@ -365,6 +376,7 @@ const Dashboard: React.FC = () => {
         setItems([]);
       }
       setSyncedUI(false);
+      showToast("Lista marcada para remoção. Sincronize para aplicar no servidor.", "success");
     } catch (err) {
       console.error("Error deleting list:", err);
       showToast("Erro ao deletar lista.", "error");
@@ -376,6 +388,7 @@ const Dashboard: React.FC = () => {
       await markDeletedLocalItem(id);
       setItems(prev => prev.filter(it => it.id !== id));
       setSyncedUI(false);
+      showToast("Item marcado para remoção. Sincronize para aplicar no servidor.", "success");
     } catch (err) {
       console.error("Error deleting item:", err);
       showToast("Erro ao deletar item.", "error");
@@ -453,6 +466,7 @@ const Dashboard: React.FC = () => {
         setSelectedListId(null);
         setItems([]);
       }
+      showToast("Saiu da lista compartilhada.", "success");
 
     } catch (err) {
       console.error("Error leaving shared list:", err);
@@ -482,7 +496,7 @@ const Dashboard: React.FC = () => {
           />
             <Button
             variant="contained"
-            onClick={trySync}
+            onClick={() => trySync(true)}
             sx={{ bgcolor: onlineUI ? (syncedUI ? 'success.main' : 'warning.main') : 'error.main' }}
             >
             {onlineUI ? (syncedUI ? 'Sincronizado' : 'Não sincronizado') : 'Offline'}

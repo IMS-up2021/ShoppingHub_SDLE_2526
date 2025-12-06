@@ -60,8 +60,10 @@ export default function RegisterPage() {
       // Save token from backend auto-login
       localStorage.setItem("token", res.data.token);
 
-      // Go to dashboard
-      navigate("/app");
+      showToast("Conta criada com sucesso. Redirecionando.", "success");
+
+      // Give the toast a moment to display before redirecting
+      setTimeout(() => navigate("/app"), 700);
 
     } catch (err: any) {
       const message = err?.response?.data?.error || "Erro ao criar conta.";

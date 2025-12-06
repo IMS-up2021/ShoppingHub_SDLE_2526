@@ -46,8 +46,10 @@ const LoginPage: React.FC = () => {
       // Save token
       localStorage.setItem("token", res.data.token)
 
-      // Move to dashboard
-      navigate('/app')
+      showToast('Sessão iniciada com sucesso. Redirecionando.', 'success')
+
+      // Give the toast a moment to show before redirecting
+      setTimeout(() => navigate('/app'), 700)
 
     } catch (err: any) {
       showToast('Credenciais inválidas. Tente novamente.', 'error')
