@@ -25,6 +25,8 @@ export default function RequireAuth() {
                 const user = res.data;
                 if (user?.id) {
                     localStorage.setItem("user_id", user.id);
+                    localStorage.setItem("username", user.username);
+                    localStorage.setItem("email", user.email);
                     localStorage.setItem("user_cached", JSON.stringify({ id: user.id, username: user.username, email: user.email, ts: Date.now() }));
                 }
                 setOnlineStatus(true);

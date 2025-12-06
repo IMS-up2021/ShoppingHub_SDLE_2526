@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Box, Typography, TextField, Button, Paper, List, ListItem, Divider,
-  Dialog, DialogTitle, DialogContent, DialogActions, IconButton, Checkbox, Snackbar, Alert, Tabs, Tab
+  Dialog, DialogTitle, DialogContent, DialogActions, IconButton, Checkbox, Snackbar, Alert, Tabs, Tab, Menu, MenuItem
 } from "@mui/material";
 import SettingsIcon from "@mui/icons-material/Settings";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import ExitToApp from "@mui/icons-material/ExitToApp";
 import ShareIcon from "@mui/icons-material/Share";
+import LogoutIcon from "@mui/icons-material/Logout";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import { getLists, createList, deleteList, upsertServerList } from "../services/listsService";
 import { getItems, createItem, deleteItem, updateItem, updateItemOwned, upsertServerItem } from "../services/itemsService";
@@ -36,6 +37,7 @@ const Dashboard: React.FC = () => {
   const [sharedLists, setSharedLists] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
+  const [selectedListName, setSelectedListName] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
 
@@ -72,6 +74,9 @@ const Dashboard: React.FC = () => {
     message: "",
     severity: "info",
   });
+
+  const [settingsAnchorEl, setSettingsAnchorEl] = useState<null | HTMLElement>(null);
+  const settingsMenuOpen = Boolean(settingsAnchorEl);
 
   const showToast = (message: string, severity: "success" | "error" | "warning" | "info" = "info") => {
     setToast({ open: true, message, severity });
@@ -260,12 +265,14 @@ const Dashboard: React.FC = () => {
 
       if (localLists.length > 0 && !selectedListId) {
         setSelectedListId(localLists[0].id);
+        setSelectedListName(localLists[0].name);
       }
 
       if (selectedListId && localLists.length > 0) {
         const exists = localLists.some((l) => l.id === selectedListId);
         if (!exists) {
           setSelectedListId(localLists[0].id);
+          setSelectedListName(localLists[0].name);
         }
       }
 
@@ -318,11 +325,13 @@ const Dashboard: React.FC = () => {
   const handleCreateList = async () => {
     if (!newListName.trim()) return;
     try {
-      const created = await createLocalList(newListName);
+      const newName = newListName.trim();
+      const created = await createLocalList(newName);
       setNewListName("");
       setNewListOpen(false);
       await loadLists();
       setSelectedListId(created);
+      setSelectedListName(newName);
       setItems([]);
       setSyncedUI(false);
       showToast("Lista criada localmente. Sincronize para enviar ao servidor.", "success");
@@ -383,6 +392,7 @@ const Dashboard: React.FC = () => {
       await loadLists();
       if (selectedListId === id) {
         setSelectedListId(null);
+        setSelectedListName(null);
         setItems([]);
       }
       setSyncedUI(false);
@@ -486,6 +496,7 @@ const Dashboard: React.FC = () => {
       setSharedLists(prev => prev.filter(l => l.id !== listId));
       if (selectedListId === listId) {
         setSelectedListId(null);
+        setSelectedListName(null);
         setItems([]);
       }
       showToast("Saiu da lista compartilhada.", "success");
@@ -548,6 +559,20 @@ const Dashboard: React.FC = () => {
     navigator.clipboard.writeText(shareLink);
     showToast("Link copiado para a área de transferência!", "success");
   };
+
+  const handleSettingsClick = (event: React.MouseEvent<HTMLElement>) => {
+    setSettingsAnchorEl(event.currentTarget);
+  };
+
+  const handleSettingsClose = () => {
+    setSettingsAnchorEl(null);
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('token');
+    localStorage.removeItem('user_id');
+    window.location.href = '/';
+  };
   
   /* ---------------- FILTER ---------------- */
   const filteredLists = lists.filter(l => l.name.toLowerCase().includes(search));
@@ -593,7 +618,37 @@ const Dashboard: React.FC = () => {
             </Button>
           
           
-          <SettingsIcon sx={{ color: 'success.main' }} />
+          <IconButton
+            onClick={handleSettingsClick}
+            sx={{ color: 'success.main', outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}
+          >
+            <SettingsIcon />
+          </IconButton>
+          <Menu
+            anchorEl={settingsAnchorEl}
+            open={settingsMenuOpen}
+            onClose={handleSettingsClose}
+            anchorOrigin={{
+              vertical: 'bottom',
+              horizontal: 'right',
+            }}
+            transformOrigin={{
+              vertical: 'top',
+              horizontal: 'right',
+            }}
+          >
+            <MenuItem disabled sx={{ opacity: 1, '&.Mui-disabled': { opacity: 1 } }}>
+              <Box>
+                <Typography variant="body2" fontWeight="bold">{localStorage.getItem('username') || 'Utilizador'}</Typography>
+                <Typography variant="caption" color="text.secondary">{localStorage.getItem('email') || ''}</Typography>
+              </Box>
+            </MenuItem>
+            <Divider />
+            <MenuItem onClick={handleLogout} sx={{ outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}>
+              <LogoutIcon fontSize="small" sx={{ mr: 1 }} />
+              Terminar sessão
+            </MenuItem>
+          </Menu>
         </Box>
       </Box>
 
@@ -649,7 +704,7 @@ const Dashboard: React.FC = () => {
                     {filteredOwnedLists.map(l => (
                       <ListItem key={l.id} disablePadding sx={{ mb: 1 }}>
                         <Paper
-                          onClick={() => setSelectedListId(l.id)}
+                          onClick={() => {setSelectedListId(l.id); setSelectedListName(l.name);}}
                           variant="outlined"
                           sx={{
                             width: "100%",
@@ -728,7 +783,7 @@ const Dashboard: React.FC = () => {
                     {filteredSharedLists.map(l => (
                       <ListItem key={l.id} disablePadding sx={{ mb: 1 }}>
                         <Paper
-                          onClick={() => setSelectedListId(l.id)}
+                          onClick={() => {setSelectedListId(l.id); setSelectedListName(l.name);}}
                           variant="outlined"
                           sx={{
                             width: "100%",
@@ -789,7 +844,7 @@ const Dashboard: React.FC = () => {
         <Paper sx={{ flex: 2, p: 2 }}>
           {selectedListId ? (
             <>
-              <Typography variant="h6" mb={2}>Itens</Typography>
+              <Typography variant="h6" mb={2}>Itens da lista {selectedListName}</Typography>
               <List>
                 {filteredItems.map(it => {
                   const isAcquired = it.owned_count >= it.target_count;
