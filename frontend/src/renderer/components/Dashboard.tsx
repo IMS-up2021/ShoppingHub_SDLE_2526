@@ -7,9 +7,11 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import ExitToApp from "@mui/icons-material/ExitToApp";
+import ShareIcon from "@mui/icons-material/Share";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import { getLists, createList, deleteList, upsertServerList } from "../services/listsService";
 import { getItems, createItem, deleteItem, updateItem, updateItemOwned, upsertServerItem } from "../services/itemsService";
-import { shareList, removeListUser } from "../services/sharingService";
+import { shareList, removeListUser, getListUsers } from "../services/sharingService";
 import { getLocalDb, getLocalListsTable, getLocalItemsFromList, 
   createLocalList, createLocalItem, 
   upsertLocalList, upsertLocalItem, upsertLocalListUser, 
@@ -43,6 +45,11 @@ const Dashboard: React.FC = () => {
 
   const [sharedListOpen, setSharedListOpen] = useState(false);
   const [sharedListID, setSharedListID] = useState("");
+
+  // Share List Dialog State
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [shareDialogListId, setShareDialogListId] = useState<string | null>(null);
+  const [sharedUsers, setSharedUsers] = useState<any[]>([]);
 
   // Create Item State
   const [newItemOpen, setNewItemOpen] = useState(false);
@@ -444,12 +451,24 @@ const Dashboard: React.FC = () => {
       await loadLists();
     } catch (err: any) {
       console.error("Error joining shared list:", err);
-      const errorMsg = err.response?.data?.error || err.message || "Erro ao juntar à lista compartilhada.";
-      showToast(errorMsg, "error");
+      // If it's a network error or 5xx, go offline and close dialog
+      if (!err.response || err.response.status >= 500) {
+        setOnlineStatus(false);
+        setOnlineUI(false);
+        setSharedListOpen(false);
+        showToast("Desconectado. Menu fechado.", "warning");
+      } else {
+        const errorMsg = err.response?.data?.error || err.message || "Erro ao juntar à lista compartilhada.";
+        showToast(errorMsg, "error");
+      }
     }
   };
 
   const handleLeaveList = async (listId: string) => {
+    if (!getOnlineStatus()) {
+      showToast("Você precisa estar online para sair de uma lista compartilhada.", "warning");
+      return;
+    }
     try {
       // We remove the user from the both local and server list_users table, we then delete the list locally
       const userId = localStorage.getItem('user_id');
@@ -472,6 +491,59 @@ const Dashboard: React.FC = () => {
       console.error("Error leaving shared list:", err);
       showToast("Erro ao sair da lista compartilhada.", "error");
     }
+  };
+
+  const handleOpenShareDialog = async (listId: string) => {
+    if (!getOnlineStatus()) {
+      showToast("Você precisa estar online para gerir partilhas.", "warning");
+      return;
+    }
+    setShareDialogListId(listId);
+    setShareDialogOpen(true);
+    try {
+      const users = await getListUsers(listId);
+      setSharedUsers(users);
+    } catch (err: any) {
+      console.error("Error loading list users:", err);
+      // If it's a network error or 5xx, go offline and close dialog
+      if (!err.response || err.response.status >= 500) {
+        setOnlineStatus(false);
+        setOnlineUI(false);
+        setShareDialogOpen(false);
+        showToast("Desconectado. Menu fechado.", "warning");
+      } else {
+        showToast("Erro ao carregar utilizadores da lista.", "error");
+      }
+    }
+  };
+
+  const handleRemoveShareUser = async (listId: string, userId: string) => {
+    if (!getOnlineStatus()) {
+      showToast("Você precisa estar online para remover utilizadores.", "warning");
+      return;
+    }
+    try {
+      await removeListUser(listId, userId);
+      setSharedUsers(prev => prev.filter(u => u.id !== userId));
+      showToast("Utilizador removido da lista.", "success");
+    } catch (err: any) {
+      console.error("Error removing user:", err);
+      // If it's a network error or 5xx, go offline and close dialog
+      if (!err.response || err.response.status >= 500) {
+        setOnlineStatus(false);
+        setOnlineUI(false);
+        setShareDialogOpen(false);
+        showToast("Desconectado. Menu fechado.", "warning");
+      } else {
+        showToast("Erro ao remover utilizador.", "error");
+      }
+    }
+  };
+
+  const handleCopyShareLink = (listId: string) => {
+    const shareLink = `${listId}`;
+    navigator.clipboard.writeText(shareLink);
+    showToast("Link copiado para a área de transferência!", "success");
   };
   
   /* ---------------- FILTER ---------------- */
@@ -533,16 +605,32 @@ const Dashboard: React.FC = () => {
                   <Typography noWrap fontWeight={selectedListId === l.id ? "bold" : "normal"}>
                     {l.name}
                   </Typography>
-                  <IconButton
-                    onClick={(e) => { 
-                      e.stopPropagation(); 
-                      handleDeleteList(l.id); 
-                    }}
-                    size="small"
-                    sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
-                  >
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
+                  <Box display="flex" gap={0.5}>
+                    <IconButton
+                      onClick={(e) => { 
+                        e.stopPropagation(); 
+                        if (!onlineUI) {
+                          showToast("Você precisa estar online para gerir partilhas.", "warning");
+                        } else {
+                          handleOpenShareDialog(l.id); 
+                        }
+                      }}
+                      size="small"
+                      sx={{ color: 'grey.500', '&:hover': { color: 'primary.main' } }}
+                    >
+                      <ShareIcon fontSize="small" />
+                    </IconButton>
+                    <IconButton
+                      onClick={(e) => { 
+                        e.stopPropagation(); 
+                        handleDeleteList(l.id); 
+                      }}
+                      size="small"
+                      sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
+                    >
+                      <DeleteIcon fontSize="small" />
+                    </IconButton>
+                  </Box>
                 </Paper>
               </ListItem>
             ))}
@@ -576,7 +664,11 @@ const Dashboard: React.FC = () => {
                   <IconButton
                     onClick={(e) => { 
                       e.stopPropagation(); 
-                      handleLeaveList(l.id); 
+                      if (!onlineUI) {
+                        showToast("Você precisa estar online para sair de uma lista compartilhada.", "warning");
+                      } else {
+                        handleLeaveList(l.id); 
+                      }
                     }}
                     size="small"
                     sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
@@ -588,7 +680,13 @@ const Dashboard: React.FC = () => {
             ))}
           </List>
           <Divider sx={{ my: 2 }} />
-          <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => setSharedListOpen(true)}>
+          <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => {
+            if (!onlineUI) {
+              showToast("Você precisa estar online para juntar a uma lista compartilhada.", "warning");
+            } else {
+              setSharedListOpen(true);
+            }
+          }}>
             + Juntar a lista compartilhada
           </Button>
         </Paper>
@@ -752,6 +850,52 @@ const Dashboard: React.FC = () => {
         <DialogActions>
           <Button onClick={() => setSharedListOpen(false)}>Cancelar</Button>
           <Button variant="contained" onClick={handleJoinSharedList}>Juntar</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 5. Share List (view users and copy link) */}
+      <Dialog open={shareDialogOpen} onClose={() => setShareDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Partilhar lista</DialogTitle>
+        <DialogContent>
+          <Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>Utilizadores com acesso:</Typography>
+          {sharedUsers.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">Nenhum utilizador tem acesso a esta lista.</Typography>
+          ) : (
+            <List sx={{ border: '1px solid #e0e0e0', borderRadius: 1, mb: 2 }}>
+              {sharedUsers.map((user) => (
+                <ListItem key={user.id} sx={{ py: 1, px: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Typography variant="body2">{user.username}</Typography>
+                  <IconButton
+                    size="small"
+                    onClick={() => handleRemoveShareUser(shareDialogListId!, user.id)}
+                    sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
+                  >
+                    <DeleteIcon fontSize="small" />
+                  </IconButton>
+                </ListItem>
+              ))}
+            </List>
+          )}
+          
+          <Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>Link para partilhar:</Typography>
+          <Box display="flex" gap={1} sx={{ bgcolor: '#f5f5f5', p: 1.5, borderRadius: 1 }}>
+            <TextField
+              size="small"
+              fullWidth
+              value={`${shareDialogListId}`}
+              InputProps={{ readOnly: true }}
+              variant="outlined"
+            />
+            <IconButton
+              onClick={() => handleCopyShareLink(shareDialogListId!)}
+              sx={{ color: 'primary.main' }}
+            >
+              <ContentCopyIcon />
+            </IconButton>
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setShareDialogOpen(false)}>Fechar</Button>
         </DialogActions>
       </Dialog>
 

@@ -411,6 +411,33 @@ app.post("/api/shared/:id", authMiddleware, async (req, res) => {
     }
 });
 
+// Get list of users who have access to a shared list
+app.get("/api/shared/:id/users", authMiddleware, async (req, res) => {
+    const { id } = req.params;
+    try {
+        // Verify owner
+        const ownerCheck = await pool.query(
+            "SELECT 1 FROM shopping_lists WHERE id = $1 AND owner_id = $2",
+            [id, req.user.id]
+        );
+        if (ownerCheck.rows.length === 0) {
+            return res.status(403).json({ error: "Sem permissão para visualizar utilizadores desta lista." });
+        }
+
+        // Get all users with access to this list
+        const { rows } = await pool.query(
+            `SELECT u.id, u.username FROM users u
+             INNER JOIN list_users lu ON lu.user_id = u.id
+             WHERE lu.list_id = $1`,
+            [id]
+        );
+        res.json(rows);
+    } catch (err) {
+        console.error("Get list users error:", err);
+        res.status(500).json({ error: "Erro ao obter utilizadores da lista." });
+    }
+});
+
 // Remove a specific user from a shared list
 // - Owners can remove anyone
 // - A user can remove themselves without being the owner (leave list)
