@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Box, Typography, TextField, Button, Paper, List, ListItem, Divider,
-  Dialog, DialogTitle, DialogContent, DialogActions, IconButton, Checkbox, Snackbar, Alert
+  Dialog, DialogTitle, DialogContent, DialogActions, IconButton, Checkbox, Snackbar, Alert, Tabs, Tab
 } from "@mui/material";
 import SettingsIcon from "@mui/icons-material/Settings";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -38,6 +38,9 @@ const Dashboard: React.FC = () => {
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
+
+  // Lists Tab State
+  const [listsTab, setListsTab] = useState(0);
 
   // Create List State
   const [newListOpen, setNewListOpen] = useState(false);
@@ -569,7 +572,22 @@ const Dashboard: React.FC = () => {
             <Button
             variant="contained"
             onClick={() => trySync(true)}
-            sx={{ bgcolor: onlineUI ? (syncedUI ? 'success.main' : 'warning.main') : 'error.main' }}
+            sx={{ 
+              bgcolor: onlineUI ? (syncedUI ? 'success.main' : 'warning.main') : 'error.main',
+              outline: 'none',
+              boxShadow: 'none',
+              '&:hover': {
+                bgcolor: onlineUI ? (syncedUI ? 'success.main' : 'warning.main') : 'error.main'
+              },
+              '&:focus': {
+                bgcolor: onlineUI ? (syncedUI ? 'success.main' : 'warning.main') : 'error.main',
+                outline: 'none',
+                boxShadow: 'none'
+              },
+              '&:active': {
+                bgcolor: onlineUI ? (syncedUI ? 'success.main' : 'warning.main') : 'error.main'
+              }
+            }}
             >
             {onlineUI ? (syncedUI ? 'Sincronizado' : 'Não sincronizado') : 'Offline'}
             </Button>
@@ -582,113 +600,189 @@ const Dashboard: React.FC = () => {
       {/* MAIN CONTENT */}
       <Box display="flex" gap={2} p={2} flex={1}>
 
-        {/* --- LISTS PANEL --- */}
-        <Paper sx={{ flex: 1, p: 2 }}>
-          <Typography variant="h6" mb={2}>Minhas listas</Typography>
-          <List>
-            {filteredOwnedLists.map(l => (
-              <ListItem key={l.id} disablePadding sx={{ mb: 1 }}>
-                <Paper
-                  onClick={() => setSelectedListId(l.id)}
-                  variant="outlined"
-                  sx={{
-                    width: "100%",
-                    p: 2,
-                    cursor: "pointer",
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    bgcolor: selectedListId === l.id ? "#e6ffe6" : "#fff",
-                    borderColor: selectedListId === l.id ? "success.main" : "grey.300"
-                  }}
-                >
-                  <Typography noWrap fontWeight={selectedListId === l.id ? "bold" : "normal"}>
-                    {l.name}
+        {/* --- LISTS PANEL WITH TABS --- */}
+        <Paper sx={{ flex: 1, p: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <Tabs 
+            value={listsTab} 
+            onChange={(e, newValue) => setListsTab(newValue)} 
+            sx={{ 
+              borderBottom: 'none',
+              '& .MuiTab-root': { 
+                flex: 1,
+                backgroundColor: '#f5f5f5',
+                // Ensure selected tab stays white even on hover/focus
+                '&.Mui-selected': {
+                  backgroundColor: 'white',
+                  borderBottom: '2px solid white',
+                  // Increase specificity for hover/focus on selected
+                  '&:hover, &:focus': {
+                    backgroundColor: 'white',
+                  },
+                },
+                '&:hover': {
+                  backgroundColor: '#f5f5f5',
+                },
+                '&:focus': {
+                  backgroundColor: '#f5f5f5',
+                  outline: 'none',
+                },
+              },
+              '& .MuiTabs-root': {
+                borderRadius: '4px 4px 0 0'
+              }
+            }}
+          >
+            <Tab label="Minhas listas" />
+            <Tab label="Listas compartilhadas" />
+          </Tabs>
+
+          <Box sx={{ p: 2, flex: 1, overflowY: 'auto' }}>
+            {/* Tab 0: Owned Lists */}
+            {listsTab === 0 && (
+              <>
+                {filteredOwnedLists.length === 0 ? (
+                  <Typography sx={{ color: 'grey.500', textAlign: 'center', py: 4 }}>
+                    Nenhuma lista criada ainda.
                   </Typography>
-                  <Box display="flex" gap={0.5}>
-                    <IconButton
-                      onClick={(e) => { 
-                        e.stopPropagation(); 
-                        if (!onlineUI) {
-                          showToast("Você precisa estar online para gerir partilhas.", "warning");
-                        } else {
-                          handleOpenShareDialog(l.id); 
-                        }
-                      }}
-                      size="small"
-                      sx={{ color: 'grey.500', '&:hover': { color: 'primary.main' } }}
-                    >
-                      <ShareIcon fontSize="small" />
-                    </IconButton>
-                    <IconButton
-                      onClick={(e) => { 
-                        e.stopPropagation(); 
-                        handleDeleteList(l.id); 
-                      }}
-                      size="small"
-                      sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
-                    >
-                      <DeleteIcon fontSize="small" />
-                    </IconButton>
-                  </Box>
-                </Paper>
-              </ListItem>
-            ))}
-          </List>
-          <Divider sx={{ my: 2 }} />
-          <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => setNewListOpen(true)}>
-            + Nova lista
-          </Button>
-          <Divider sx={{ my: 2 }} />
-          <Typography variant="h6" mb={2}>Listas compartilhadas</Typography>
-          <List>
-            {filteredSharedLists.map(l => (
-              <ListItem key={l.id} disablePadding sx={{ mb: 1 }}>
-                <Paper
-                  onClick={() => setSelectedListId(l.id)}
-                  variant="outlined"
-                  sx={{
-                    width: "100%",
-                    p: 2,
-                    cursor: "pointer",
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    bgcolor: selectedListId === l.id ? "#e6ffe6" : "#fff",
-                    borderColor: selectedListId === l.id ? "success.main" : "grey.300"
-                  }}
-                >
-                  <Typography noWrap fontWeight={selectedListId === l.id ? "bold" : "normal"}>
-                    {l.name}
+                ) : (
+                  <List>
+                    {filteredOwnedLists.map(l => (
+                      <ListItem key={l.id} disablePadding sx={{ mb: 1 }}>
+                        <Paper
+                          onClick={() => setSelectedListId(l.id)}
+                          variant="outlined"
+                          sx={{
+                            width: "100%",
+                            p: 2,
+                            cursor: "pointer",
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            bgcolor: selectedListId === l.id ? "#e6ffe6" : "#fff",
+                            borderColor: selectedListId === l.id ? "success.main" : "grey.300"
+                          }}
+                        >
+                          <Typography noWrap fontWeight={selectedListId === l.id ? "bold" : "normal"}>
+                            {l.name}
+                          </Typography>
+                          <Box display="flex" gap={0.5}>
+                            <IconButton
+                              onClick={(e) => { 
+                                e.stopPropagation(); 
+                                if (!onlineUI) {
+                                  showToast("Você precisa estar online para gerir partilhas.", "warning");
+                                } else {
+                                  handleOpenShareDialog(l.id); 
+                                }
+                              }}
+                              size="small"
+                              sx={{ 
+                                color: 'grey.500',
+                                outline: 'none',
+                                boxShadow: 'none',
+                                '&:hover': { color: 'primary.main' },
+                                '&:focus': { outline: 'none', boxShadow: 'none' }
+                              }}
+                            >
+                              <ShareIcon fontSize="small" />
+                            </IconButton>
+                            <IconButton
+                              onClick={(e) => { 
+                                e.stopPropagation(); 
+                                handleDeleteList(l.id); 
+                              }}
+                              size="small"
+                              sx={{ color: 'grey.500', outline: 'none', boxShadow: 'none', '&:hover': { color: 'red' }, '&:focus': { outline: 'none', boxShadow: 'none' } }}
+                            >
+                              <DeleteIcon fontSize="small" />
+                            </IconButton>
+                          </Box>
+                        </Paper>
+                      </ListItem>
+                    ))}
+                  </List>
+                )}
+                <Divider sx={{ my: 2 }} />
+                <Button fullWidth variant="contained" sx={{ 
+                  bgcolor: "success.main",
+                  outline: 'none',
+                  boxShadow: 'none',
+                  '&:hover': { bgcolor: "success.main" },
+                  '&:focus': { bgcolor: "success.main", outline: 'none', boxShadow: 'none' },
+                  '&:active': { bgcolor: "success.main" }
+                }} onClick={() => setNewListOpen(true)}>
+                  + Nova lista
+                </Button>
+              </>
+            )}
+
+            {/* Tab 1: Shared Lists */}
+            {listsTab === 1 && (
+              <>
+                {filteredSharedLists.length === 0 ? (
+                  <Typography sx={{ color: 'grey.500', textAlign: 'center', py: 4 }}>
+                    Nenhuma lista compartilhada ainda.
                   </Typography>
-                  <IconButton
-                    onClick={(e) => { 
-                      e.stopPropagation(); 
-                      if (!onlineUI) {
-                        showToast("Você precisa estar online para sair de uma lista compartilhada.", "warning");
-                      } else {
-                        handleLeaveList(l.id); 
-                      }
-                    }}
-                    size="small"
-                    sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
-                  >
-                    <ExitToApp fontSize="small" />
-                  </IconButton>
-                </Paper>
-              </ListItem>
-            ))}
-          </List>
-          <Divider sx={{ my: 2 }} />
-          <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => {
-            if (!onlineUI) {
-              showToast("Você precisa estar online para juntar a uma lista compartilhada.", "warning");
-            } else {
-              setSharedListOpen(true);
-            }
-          }}>
-            + Juntar a lista compartilhada
-          </Button>
+                ) : (
+                  <List>
+                    {filteredSharedLists.map(l => (
+                      <ListItem key={l.id} disablePadding sx={{ mb: 1 }}>
+                        <Paper
+                          onClick={() => setSelectedListId(l.id)}
+                          variant="outlined"
+                          sx={{
+                            width: "100%",
+                            p: 2,
+                            cursor: "pointer",
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            bgcolor: selectedListId === l.id ? "#e6ffe6" : "#fff",
+                            borderColor: selectedListId === l.id ? "success.main" : "grey.300"
+                          }}
+                        >
+                          <Typography noWrap fontWeight={selectedListId === l.id ? "bold" : "normal"}>
+                            {l.name}
+                          </Typography>
+                          <IconButton
+                            onClick={(e) => { 
+                              e.stopPropagation(); 
+                              if (!onlineUI) {
+                                showToast("Você precisa estar online para sair de uma lista compartilhada.", "warning");
+                              } else {
+                                handleLeaveList(l.id); 
+                              }
+                            }}
+                            size="small"
+                            sx={{ color: 'grey.500', outline: 'none', boxShadow: 'none', '&:hover': { color: 'red' }, '&:focus': { outline: 'none', boxShadow: 'none' } }}
+                          >
+                            <ExitToApp fontSize="small" />
+                          </IconButton>
+                        </Paper>
+                      </ListItem>
+                    ))}
+                  </List>
+                )}
+                <Divider sx={{ my: 2 }} />
+                <Button fullWidth variant="contained" sx={{ 
+                  bgcolor: "success.main",
+                  outline: 'none',
+                  boxShadow: 'none',
+                  '&:hover': { bgcolor: "success.main" },
+                  '&:focus': { bgcolor: "success.main", outline: 'none', boxShadow: 'none' },
+                  '&:active': { bgcolor: "success.main" }
+                }} onClick={() => {
+                  if (!onlineUI) {
+                    showToast("Você precisa estar online para juntar a uma lista compartilhada.", "warning");
+                  } else {
+                    setSharedListOpen(true);
+                  }
+                }}>
+                  + Juntar a lista compartilhada
+                </Button>
+              </>
+            )}
+          </Box>
         </Paper>
 
         {/* --- ITEMS PANEL --- */}
@@ -735,14 +829,14 @@ const Dashboard: React.FC = () => {
                         <Box>
                            <IconButton 
                              onClick={() => handleOpenEdit(it)} 
-                             sx={{ color: 'grey.500', '&:hover': { color: 'primary.main' } }}
+                             sx={{ color: 'grey.500', outline: 'none', boxShadow: 'none', '&:hover': { color: 'primary.main' }, '&:focus': { outline: 'none', boxShadow: 'none' } }}
                            >
                              <EditIcon />
                            </IconButton>
 
                           <IconButton 
                             onClick={() => handleDeleteItem(it.id)} 
-                            sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
+                            sx={{ color: 'grey.500', outline: 'none', boxShadow: 'none', '&:hover': { color: 'red' }, '&:focus': { outline: 'none', boxShadow: 'none' } }}
                           >
                             <DeleteIcon />
                           </IconButton>
@@ -758,7 +852,14 @@ const Dashboard: React.FC = () => {
                 )}
               </List>
               <Divider sx={{ my: 2 }} />
-              <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => setNewItemOpen(true)}>
+              <Button fullWidth variant="contained" sx={{ 
+                bgcolor: "success.main",
+                outline: 'none',
+                boxShadow: 'none',
+                '&:hover': { bgcolor: "success.main" },
+                '&:focus': { bgcolor: "success.main", outline: 'none', boxShadow: 'none' },
+                '&:active': { bgcolor: "success.main" }
+              }} onClick={() => setNewItemOpen(true)}>
                 + Adicionar item
               </Button>
             </>
@@ -783,8 +884,8 @@ const Dashboard: React.FC = () => {
           />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setNewListOpen(false)}>Cancelar</Button>
-          <Button variant="contained" onClick={handleCreateList}>Criar</Button>
+          <Button onClick={() => setNewListOpen(false)} sx={{ outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}>Cancelar</Button>
+          <Button variant="contained" onClick={handleCreateList} sx={{ outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}>Criar</Button>
         </DialogActions>
       </Dialog>
 
@@ -808,8 +909,8 @@ const Dashboard: React.FC = () => {
           />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setNewItemOpen(false)}>Cancelar</Button>
-          <Button variant="contained" onClick={handleCreateItem}>Adicionar</Button>
+          <Button onClick={() => setNewItemOpen(false)} sx={{ outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}>Cancelar</Button>
+          <Button variant="contained" onClick={handleCreateItem} sx={{ outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}>Adicionar</Button>
         </DialogActions>
       </Dialog>
 
@@ -833,8 +934,8 @@ const Dashboard: React.FC = () => {
           />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setEditItemOpen(false)}>Cancelar</Button>
-          <Button variant="contained" onClick={handleUpdateItem}>Salvar</Button>
+          <Button onClick={() => setEditItemOpen(false)} sx={{ outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}>Cancelar</Button>
+          <Button variant="contained" onClick={handleUpdateItem} sx={{ outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}>Salvar</Button>
         </DialogActions>
       </Dialog>
 
@@ -848,8 +949,8 @@ const Dashboard: React.FC = () => {
           />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setSharedListOpen(false)}>Cancelar</Button>
-          <Button variant="contained" onClick={handleJoinSharedList}>Juntar</Button>
+          <Button onClick={() => setSharedListOpen(false)} sx={{ outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}>Cancelar</Button>
+          <Button variant="contained" onClick={handleJoinSharedList} sx={{ outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}>Juntar</Button>
         </DialogActions>
       </Dialog>
 
@@ -868,7 +969,7 @@ const Dashboard: React.FC = () => {
                   <IconButton
                     size="small"
                     onClick={() => handleRemoveShareUser(shareDialogListId!, user.id)}
-                    sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
+                    sx={{ color: 'grey.500', outline: 'none', boxShadow: 'none', '&:hover': { color: 'red' }, '&:focus': { outline: 'none', boxShadow: 'none' } }}
                   >
                     <DeleteIcon fontSize="small" />
                   </IconButton>
@@ -888,14 +989,14 @@ const Dashboard: React.FC = () => {
             />
             <IconButton
               onClick={() => handleCopyShareLink(shareDialogListId!)}
-              sx={{ color: 'primary.main' }}
+              sx={{ color: 'primary.main', outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}
             >
               <ContentCopyIcon />
             </IconButton>
           </Box>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setShareDialogOpen(false)}>Fechar</Button>
+          <Button onClick={() => setShareDialogOpen(false)} sx={{ outline: 'none', boxShadow: 'none', '&:focus': { outline: 'none', boxShadow: 'none' } }}>Fechar</Button>
         </DialogActions>
       </Dialog>
 
