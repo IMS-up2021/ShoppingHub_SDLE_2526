@@ -367,6 +367,90 @@ app.post("/api/items/upsert", authMiddleware, async (req, res) => {
 });
 
 /* ------------------------------------------
+   SHARING LISTS
+------------------------------------------- */
+
+// Join a shared list
+app.post("/api/shared/:id", authMiddleware, async (req, res) => {
+    const { id } = req.params;
+    try {
+        // Check if the list exists
+        const listCheck = await pool.query(
+            "SELECT * FROM shopping_lists WHERE id = $1",
+            [id]
+        );
+        if (listCheck.rows.length === 0) {
+            return res.status(404).json({ error: "Lista não encontrada." });
+        }
+
+        // Check if user is already a member
+        const membershipCheck = await pool.query(
+            "SELECT * FROM list_users WHERE list_id = $1 AND user_id = $2",
+            [id, req.user.id]
+        );
+        if (membershipCheck.rows.length > 0) {
+            return res.status(400).json({ error: "Já faz parte desta lista." });
+        }
+
+        // Check if user is the owner
+        if (listCheck.rows[0].owner_id === req.user.id) {
+            return res.status(400).json({ error: "Não pode juntar-se à sua própria lista." });
+        }
+
+        // Add user to list_users
+        await pool.query(
+            "INSERT INTO list_users (list_id, user_id) VALUES ($1, $2)",
+            [id, req.user.id]
+        );
+
+        res.json({ message: "Juntou-se à lista com sucesso." });
+
+    } catch (err) {
+        console.error("Join shared list error:", err);
+        res.status(500).json({ error: "Erro ao juntar-se à lista." });
+    }
+});
+
+// Remove a specific user from a shared list
+// - Owners can remove anyone
+// - A user can remove themselves without being the owner (leave list)
+app.delete("/api/shared/:id/users/:userId", authMiddleware, async (req, res) => {
+    const { id, userId } = req.params;
+    try {
+        const isSelf = req.user.id === userId;
+
+        if (!isSelf) {
+            // If removing someone else, require ownership
+            const listCheck = await pool.query(
+                "SELECT 1 FROM shopping_lists WHERE id = $1 AND owner_id = $2",
+                [id, req.user.id]
+            );
+            if (listCheck.rows.length === 0) {
+                return res.status(403).json({ error: "Sem permissão para remover utilizadores desta lista." });
+            }
+        }
+
+        // Remove user from list_users
+        const { rowCount } = await pool.query(
+            "DELETE FROM list_users WHERE list_id = $1 AND user_id = $2",
+            [id, userId]
+        );
+
+        if (rowCount === 0) {
+            return res.status(404).json({ error: "Utilizador não encontrado na lista." });
+        }
+
+        res.json({ message: isSelf ? "Saiu da lista." : "Utilizador removido da lista." });
+
+    } catch (err) {
+        console.error("Remove user from shared list error:", err);
+        res.status(500).json({ error: "Erro ao remover utilizador da lista." });
+    }
+});
+
+
+
+/* ------------------------------------------
    SERVER START
 ------------------------------------------- */
 

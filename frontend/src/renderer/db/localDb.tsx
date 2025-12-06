@@ -74,6 +74,35 @@ export function getLocalListsTable(): any[] {
     });
 }
 
+export function getLocalOwnedLists(): any[] {
+	if (!db) throw new Error("Database not initialized.");
+	const userId = localStorage.getItem('user_id');
+	if (!userId) return [];
+	const stmt = db.prepare(
+		`SELECT sl.* FROM shopping_lists sl
+		 WHERE sl.owner_id = ? AND sl.sync_status != 'deleted';`
+	);
+	stmt.bind([userId]);
+	const lists: any[] = [];
+	while (stmt.step()) lists.push(stmt.getAsObject());
+	stmt.free();
+	return lists;
+}
+
+export function getLocalSharedLists(): any[] {
+	if (!db) throw new Error("Database not initialized.");
+	const userId = localStorage.getItem('user_id');
+	if (!userId) return [];
+	const stmt = db.prepare(
+		`SELECT sl.* FROM shopping_lists sl
+		 WHERE sl.owner_id != ?`
+	);
+	stmt.bind([userId]);
+	const lists: any[] = [];
+	while (stmt.step()) lists.push(stmt.getAsObject());
+	stmt.free();
+	return lists;
+}
 
 export function getLocalItemsFromList(listId: string): any[] {
 	if (!db) throw new Error("Database not initialized.");
@@ -285,3 +314,16 @@ export async function updateLocalItem(itemId: string, name: string, ownedCount: 
 	persistLocalDb();
 }
 
+export async function removeLocalListUser(listId: string, userId: string): Promise<void> {
+	const database = await getLocalDb();
+	try {
+		const stmt = database.prepare("DELETE FROM list_users WHERE list_id = ? AND user_id = ?");
+		stmt.bind([listId, userId]);
+		stmt.step();
+		stmt.free();
+		persistLocalDb();
+	} catch (e) {
+		// If table doesn't exist locally, skip gracefully
+		console.warn('list_users delete skipped (table missing?):', e);
+	}
+}

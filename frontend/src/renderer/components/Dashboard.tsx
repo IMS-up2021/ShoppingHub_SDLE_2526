@@ -1,19 +1,24 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Box, Typography, TextField, Button, Paper, List, ListItem, Divider,
-  Dialog, DialogTitle, DialogContent, DialogActions, IconButton, Checkbox
+  Dialog, DialogTitle, DialogContent, DialogActions, IconButton, Checkbox, Snackbar, Alert
 } from "@mui/material";
 import SettingsIcon from "@mui/icons-material/Settings";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
+import ExitToApp from "@mui/icons-material/ExitToApp";
 import { getLists, createList, deleteList, upsertServerList } from "../services/listsService";
 import { getItems, createItem, deleteItem, updateItem, updateItemOwned, upsertServerItem } from "../services/itemsService";
+import { shareList, removeListUser } from "../services/sharingService";
 import { getLocalDb, getLocalListsTable, getLocalItemsFromList, 
   createLocalList, createLocalItem, 
   upsertLocalList, upsertLocalItem, upsertLocalListUser, 
   deleteLocalList, deleteLocalItem, 
   markDeletedLocalList, markDeletedLocalItem, 
-  updateLocalItem, updateLocalList } from "../db/localDb";
+  updateLocalItem, updateLocalList, 
+  getLocalOwnedLists,
+  getLocalSharedLists,
+  removeLocalListUser} from "../db/localDb";
 import { getServerUserData, getLocalUserData, getServerUser } from "../services/userService";
 import { getOnlineStatus, setOnlineStatus } from "../services/onlineStatus";
 
@@ -25,6 +30,8 @@ const Dashboard: React.FC = () => {
   const [syncedUI, setSyncedUI] = useState<boolean>(true);
 
   const [lists, setLists] = useState<any[]>([]);
+  const [ownedLists, setOwnedLists] = useState<any[]>([]);
+  const [sharedLists, setSharedLists] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
 
@@ -33,6 +40,9 @@ const Dashboard: React.FC = () => {
   // Create List State
   const [newListOpen, setNewListOpen] = useState(false);
   const [newListName, setNewListName] = useState("");
+
+  const [sharedListOpen, setSharedListOpen] = useState(false);
+  const [sharedListID, setSharedListID] = useState("");
 
   // Create Item State
   const [newItemOpen, setNewItemOpen] = useState(false);
@@ -46,6 +56,20 @@ const Dashboard: React.FC = () => {
   const [editItemName, setEditItemName] = useState("");
   const [editItemOwned, setEditItemOwned] = useState(0);
   const [editItemTarget, setEditItemTarget] = useState(1);
+
+  const [toast, setToast] = useState<{ open: boolean; message: string; severity: "success" | "error" | "warning" | "info" }>({
+    open: false,
+    message: "",
+    severity: "info",
+  });
+
+  const showToast = (message: string, severity: "success" | "error" | "warning" | "info" = "info") => {
+    setToast({ open: true, message, severity });
+  };
+
+  const handleToastClose = () => {
+    setToast((prev) => ({ ...prev, open: false }));
+  };
 
   const trySync = async () => {
     // prevent overlapping syncs
@@ -69,6 +93,7 @@ const Dashboard: React.FC = () => {
 
     } catch (err) {
       console.error("trySync failed:", err);
+      showToast("Erro ao sincronizar. Tente novamente.", "error");
       setOnlineStatus(false);
       setOnlineUI(false);
     } finally {
@@ -199,6 +224,7 @@ const Dashboard: React.FC = () => {
 
     } catch (err) {
       console.error("Failed to retrieve user data:", err);
+      showToast("Erro ao obter dados do utilizador.", "error");
     }
 
   };
@@ -208,7 +234,11 @@ const Dashboard: React.FC = () => {
     try {
       await getLocalDb();
       const localLists = getLocalListsTable();
+      const ownedLists = getLocalOwnedLists();
+      const sharedLists = getLocalSharedLists();
       setLists(localLists);
+      setOwnedLists(ownedLists);
+      setSharedLists(sharedLists);
 
       if (localLists.length > 0 && !selectedListId) {
         setSelectedListId(localLists[0].id);
@@ -223,6 +253,7 @@ const Dashboard: React.FC = () => {
 
     } catch (localErr) {
       console.error("Error loading lists from local DB:", localErr);
+      showToast("Erro ao carregar listas locais.", "error");
     }
   
   };
@@ -234,6 +265,7 @@ const Dashboard: React.FC = () => {
       setItems(localItems);
     } catch (localErr) {
       console.error("Error loading items from local DB:", localErr);
+      showToast("Erro ao carregar itens locais.", "error");
     }
   };
 
@@ -277,6 +309,7 @@ const Dashboard: React.FC = () => {
       setSyncedUI(false);
     } catch (err) {
       console.error("Error creating list:", err);
+      showToast("Erro ao criar lista.", "error");
     }
 
   };
@@ -293,6 +326,7 @@ const Dashboard: React.FC = () => {
       setSyncedUI(false);
     } catch (err) {
       console.error("Error creating item:", err);
+      showToast("Erro ao criar item.", "error");
     }
   };
 
@@ -325,6 +359,7 @@ const Dashboard: React.FC = () => {
     try {
       await markDeletedLocalList(id);
       setLists(prev => prev.filter(l => l.id !== id));
+      await loadLists();
       if (selectedListId === id) {
         setSelectedListId(null);
         setItems([]);
@@ -332,7 +367,7 @@ const Dashboard: React.FC = () => {
       setSyncedUI(false);
     } catch (err) {
       console.error("Error deleting list:", err);
-      alert("Erro ao deletar lista.");
+      showToast("Erro ao deletar lista.", "error");
     }
   };
 
@@ -343,7 +378,7 @@ const Dashboard: React.FC = () => {
       setSyncedUI(false);
     } catch (err) {
       console.error("Error deleting item:", err);
-      alert("Erro ao deletar item.");
+      showToast("Erro ao deletar item.", "error");
     }
   };
 
@@ -357,13 +392,79 @@ const Dashboard: React.FC = () => {
         setSyncedUI(false);
         await loadItems(selectedListId!);
     } catch (err) {
-        console.error("Error toggling item:", err);
-        loadItems(selectedListId!); 
+      console.error("Error toggling item:", err);
+      showToast("Erro ao atualizar estado do item.", "error");
+      loadItems(selectedListId!); 
     }
   };
 
+  /* ---------------- HANDLERS: SHARED LIST ---------------- */
+  const handleJoinSharedList = async () => {
+    if (!sharedListID.trim()) return;
+    const isOnline = getOnlineStatus();
+
+    if(!isOnline ) {
+      showToast("Você precisa estar online para juntar a uma lista compartilhada.", "warning");
+      return;
+    }
+
+    try {
+      const response = await shareList(sharedListID);
+
+      // Check if the response contains an error (server returned 400/404)
+      if (response.error) {
+        showToast(response.error, "error");
+        return;
+      }
+
+      // Success - show message and update local state
+      showToast(response.message || "Juntou-se à lista com sucesso!", "success");
+      
+      const userId = localStorage.getItem('user_id');
+      if (userId) {
+        await upsertLocalListUser({ list_id: sharedListID, user_id: userId });
+      }
+      
+      setSharedListID("");
+      setSharedListOpen(false);
+      await syncDbs(); // Sync to get the full list data from server
+      await loadLists();
+    } catch (err: any) {
+      console.error("Error joining shared list:", err);
+      const errorMsg = err.response?.data?.error || err.message || "Erro ao juntar à lista compartilhada.";
+      showToast(errorMsg, "error");
+    }
+  };
+
+  const handleLeaveList = async (listId: string) => {
+    try {
+      // We remove the user from the both local and server list_users table, we then delete the list locally
+      const userId = localStorage.getItem('user_id');
+      if (userId) {
+        await removeListUser(listId, userId); // Delete from server first so if it fails we don't lose local data
+        await removeLocalListUser(listId, userId);
+      } else {
+        showToast("Erro ao sair da lista compartilhada: ID do usuário não encontrado.", "error");
+        return;
+      }
+      await deleteLocalList(listId);
+      setSharedLists(prev => prev.filter(l => l.id !== listId));
+      if (selectedListId === listId) {
+        setSelectedListId(null);
+        setItems([]);
+      }
+
+    } catch (err) {
+      console.error("Error leaving shared list:", err);
+      showToast("Erro ao sair da lista compartilhada.", "error");
+    }
+  };
+  
   /* ---------------- FILTER ---------------- */
   const filteredLists = lists.filter(l => l.name.toLowerCase().includes(search));
+  const filteredOwnedLists = ownedLists.filter(l => l.name.toLowerCase().includes(search));
+  const filteredSharedLists = sharedLists.filter(l => l.name.toLowerCase().includes(search));
+
   const filteredItems = items.filter(it => it.name.toLowerCase().includes(search));
 
   return (
@@ -399,7 +500,7 @@ const Dashboard: React.FC = () => {
         <Paper sx={{ flex: 1, p: 2 }}>
           <Typography variant="h6" mb={2}>Minhas listas</Typography>
           <List>
-            {filteredLists.map(l => (
+            {filteredOwnedLists.map(l => (
               <ListItem key={l.id} disablePadding sx={{ mb: 1 }}>
                 <Paper
                   onClick={() => setSelectedListId(l.id)}
@@ -435,6 +536,46 @@ const Dashboard: React.FC = () => {
           <Divider sx={{ my: 2 }} />
           <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => setNewListOpen(true)}>
             + Nova lista
+          </Button>
+          <Divider sx={{ my: 2 }} />
+          <Typography variant="h6" mb={2}>Listas compartilhadas</Typography>
+          <List>
+            {filteredSharedLists.map(l => (
+              <ListItem key={l.id} disablePadding sx={{ mb: 1 }}>
+                <Paper
+                  onClick={() => setSelectedListId(l.id)}
+                  variant="outlined"
+                  sx={{
+                    width: "100%",
+                    p: 2,
+                    cursor: "pointer",
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    bgcolor: selectedListId === l.id ? "#e6ffe6" : "#fff",
+                    borderColor: selectedListId === l.id ? "success.main" : "grey.300"
+                  }}
+                >
+                  <Typography noWrap fontWeight={selectedListId === l.id ? "bold" : "normal"}>
+                    {l.name}
+                  </Typography>
+                  <IconButton
+                    onClick={(e) => { 
+                      e.stopPropagation(); 
+                      handleLeaveList(l.id); 
+                    }}
+                    size="small"
+                    sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
+                  >
+                    <ExitToApp fontSize="small" />
+                  </IconButton>
+                </Paper>
+              </ListItem>
+            ))}
+          </List>
+          <Divider sx={{ my: 2 }} />
+          <Button fullWidth variant="contained" sx={{ bgcolor: "success.main" }} onClick={() => setSharedListOpen(true)}>
+            + Juntar a lista compartilhada
           </Button>
         </Paper>
 
@@ -585,6 +726,31 @@ const Dashboard: React.FC = () => {
         </DialogActions>
       </Dialog>
 
+      {/* 4. Join Shared List */}
+      <Dialog open={sharedListOpen} onClose={() => setSharedListOpen(false)}>
+        <DialogTitle>Juntar à lista compartilhada</DialogTitle>
+        <DialogContent>
+          <TextField 
+            autoFocus margin="dense" fullWidth label="ID da lista compartilhada" 
+            value={sharedListID} onChange={(e) => setSharedListID(e.target.value)} 
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setSharedListOpen(false)}>Cancelar</Button>
+          <Button variant="contained" onClick={handleJoinSharedList}>Juntar</Button>
+        </DialogActions>
+      </Dialog>
+
+        <Snackbar
+          open={toast.open}
+          autoHideDuration={4000}
+          onClose={handleToastClose}
+          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        >
+          <Alert onClose={handleToastClose} severity={toast.severity} sx={{ width: "100%" }}>
+            {toast.message}
+          </Alert>
+        </Snackbar>
     </Box>
   );
 };

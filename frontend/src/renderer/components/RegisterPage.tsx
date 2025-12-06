@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Box, Button, TextField, Typography, Link, Paper } from "@mui/material";
+import { useEffect, useState } from "react";
+import { Alert, Box, Button, TextField, Typography, Link, Paper, Snackbar } from "@mui/material";
 import AccountCircleIcon from '@mui/icons-material/AccountCircle'
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -15,23 +15,35 @@ export default function RegisterPage() {
     confirmPassword: ""
   });
 
-  const [error, setError] = useState("");
+  const [toast, setToast] = useState<{ open: boolean; message: string; severity: "success" | "error" | "info" }>(
+    { open: false, message: "", severity: "info" }
+  );
+
+  const showToast = (message: string, severity: "success" | "error" | "info" = "info") => {
+    setToast({ open: true, message, severity });
+  };
+
+  // Landing on register should behave like logout: drop any existing auth/cache.
+  useEffect(() => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("user_id");
+    localStorage.removeItem("user_cached");
+  }, []);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm({ ...form, [e.target.name]: e.target.value });
-    setError("");
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!form.username || !form.email || !form.password || !form.confirmPassword) {
-      setError("Por favor, preencha todos os campos.");
+      showToast("Por favor, preencha todos os campos.", "error");
       return;
     }
 
     if (form.password !== form.confirmPassword) {
-      setError("As palavras-passe não coincidem.");
+      showToast("As palavras-passe não coincidem.", "error");
       return;
     }
 
@@ -52,7 +64,8 @@ export default function RegisterPage() {
       navigate("/app");
 
     } catch (err: any) {
-      setError(err?.response?.data?.error || "Erro ao criar conta.");
+      const message = err?.response?.data?.error || "Erro ao criar conta.";
+      showToast(message, "error");
     }
   };
 
@@ -107,8 +120,6 @@ export default function RegisterPage() {
                 onChange={handleChange}
               />
 
-              {error && <Typography color="error" sx={{ mt: 1 }}>{error}</Typography>}
-
               <Button type="submit" fullWidth variant="contained" sx={{ mt: 2, py: 1.2 }}>
                 Registar
               </Button>
@@ -121,6 +132,21 @@ export default function RegisterPage() {
           </Paper>
         </Paper>
       </Box>
+      <Snackbar
+        open={toast.open}
+        autoHideDuration={1600}
+        onClose={() => setToast((prev) => ({ ...prev, open: false }))}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      >
+        <Alert
+          onClose={() => setToast((prev) => ({ ...prev, open: false }))}
+          severity={toast.severity}
+          variant="filled"
+          sx={{ width: "100%" }}
+        >
+          {toast.message}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }
