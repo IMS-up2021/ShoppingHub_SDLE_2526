@@ -1,16 +1,23 @@
 {
-    "name": "shoppinghub-backend",
-    "version": "1.0.0",
-    "type": "module",
-    "scripts": {
-        "dev": "node src/index.js"
-    },
-    "dependencies": {
-        "bcrypt": "^6.0.0",
-        "cors": "^2.8.5",
-        "dotenv": "^17.2.3",
-        "express": "^5.1.0",
-        "jsonwebtoken": "^9.0.2",
-        "pg": "^8.16.3"
-    }
+  "name": "shoppinghub-server",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "lb": "node lb.js",
+    "worker": "node server.js",
+    "storage": "node src/storage_node.js",
+    "hint-replay": "node src/hinted_handoff.js",
+    "loadtest": "node src/load_test.js"
+  },
+  "dependencies": {
+    "axios": "^1.5.0",
+    "dotenv": "^16.3.1",
+    "pg": "^8.11.0",
+    "uuid": "^9.0.0",
+    "zeromq": "^6.0.0",
+    "bcrypt": "^5.1.0",
+    "jsonwebtoken": "^9.0.0",
+    "yargs": "^17.7.2"
+  }
 }

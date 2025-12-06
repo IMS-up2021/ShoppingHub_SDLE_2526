@@ -1,20 +1,15 @@
-# Use official Node image
-FROM node:18
+FROM node:20-bullseye
 
-# Set working directory inside container
-WORKDIR /app
+WORKDIR /usr/src/app
 
-# Copy package files first (better caching)
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json* ./
+RUN npm ci --silent || npm install --no-audit --no-fund
 
-# Install dependencies
-RUN npm install
-
-# Copy the rest of your backend code
+# Copy all server files
 COPY . .
 
-# Expose backend port
-EXPOSE 4000
+# Expose ports LB (8080), worker RPC (6000) and internal backend RPC (7000)
+EXPOSE 8080 7000 6000
 
-# Default command (overridden by docker-compose in dev)
-CMD ["npm", "run", "dev"]
+# Default command starts the worker server (server.js)
+CMD [ "node", "server.js" ]

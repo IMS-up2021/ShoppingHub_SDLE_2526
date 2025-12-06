@@ -17,3 +17,10 @@ export const createItem = async (
     });
     return res.data;
 };
+
+export const updateOwned = async (itemId: string, owned_count: number) => {
+    const res = await api.post(`/api/items/${itemId}/update_owned`, {
+        owned_count
+    });
+    return res.data;
+};

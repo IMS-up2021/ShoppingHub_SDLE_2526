@@ -6,11 +6,14 @@ import {
 import SettingsIcon from "@mui/icons-material/Settings";
 import { getLists, createList } from "../services/listsService";
 import { getItems, createItem } from "../services/itemsService";
+import { jwtDecode } from "jwt-decode";
 
 const Dashboard: React.FC = () => {
   const [lists, setLists] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
+
+  const [user, setUser] = useState<any>(null);
 
   // SEARCH
   const [search, setSearch] = useState("");
@@ -23,10 +26,21 @@ const Dashboard: React.FC = () => {
   const [newItemName, setNewItemName] = useState("");
   const [newItemTarget, setNewItemTarget] = useState(1);
 
+  /** Load User From Token */
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+
+    const decoded = jwtDecode(token);
+    setUser(decoded);
+  }, []);
+
   /** Load Lists */
   const loadLists = async () => {
+    if (!user) return;
+
     try {
-      const data = await getLists();
+      const data = await getLists(user.id);
       setLists(data);
 
       if (data.length > 0 && !selectedListId) {
@@ -47,14 +61,19 @@ const Dashboard: React.FC = () => {
     }
   };
 
-  useEffect(() => { loadLists(); }, []);
-  useEffect(() => { if (selectedListId) loadItems(selectedListId); }, [selectedListId]);
+  useEffect(() => {
+    if (user) loadLists();
+  }, [user]);
+
+  useEffect(() => {
+    if (selectedListId) loadItems(selectedListId);
+  }, [selectedListId]);
 
   /** Create List */
   const handleCreateList = async () => {
-    if (!newListName.trim()) return;
+    if (!newListName.trim() || !user) return;
 
-    await createList(newListName);
+    await createList(newListName, user.id);
     setNewListName("");
     setNewListOpen(false);
     await loadLists();
@@ -174,9 +193,7 @@ const Dashboard: React.FC = () => {
 
       </Box>
 
-      {/* ---------------------------------- */}
-      {/*  NEW LIST DIALOG */}
-      {/* ---------------------------------- */}
+      {/* NEW LIST DIALOG */}
       <Dialog open={newListOpen} onClose={() => setNewListOpen(false)}>
         <DialogTitle>Nova lista</DialogTitle>
         <DialogContent>
@@ -193,9 +210,7 @@ const Dashboard: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      {/* ---------------------------------- */}
-      {/*  NEW ITEM DIALOG */}
-      {/* ---------------------------------- */}
+      {/* NEW ITEM DIALOG */}
       <Dialog open={newItemOpen} onClose={() => setNewItemOpen(false)}>
         <DialogTitle>Novo item</DialogTitle>
         <DialogContent>
