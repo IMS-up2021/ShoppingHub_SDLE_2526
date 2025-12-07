@@ -2,3 +2,7 @@
 node_modules/
 frontend/node_modules/
 server/node_modules/
+server/.env
+test/chaos.log
+test/load_test.log
+test/node_modules/

@@ -8,9 +8,9 @@ INSERT INTO shopping_lists (id, name, owner_id) VALUES
 ('a30f45df-54bf-484c-8741-f07f4de7d956', 'Eletrônicos', '8becd05d-e45d-4d1f-9a98-1bb39f001e82'),
 ('389fb267-1833-45e8-8383-1f84f1c9c2f8', 'Festa de Aniversário', 'f0ff2a15-b801-4360-ad97-319bb3baebec');
 
-INSERT INTO list_users (list_id, user_id) VALUES
-('fa842696-c4c0-43f4-81ff-b0b7e929def8', '8becd05d-e45d-4d1f-9a98-1bb39f001e82'), -- compartilhado com Bob
-('a30f45df-54bf-484c-8741-f07f4de7d956', 'f0ff2a15-b801-4360-ad97-319bb3baebec'); -- compartilhado com Charlie
+INSERT INTO list_users (id, list_id, user_id) VALUES
+('fa842696-c4c0-43f4-81ff-b0b7e929def8:8becd05d-e45d-4d1f-9a98-1bb39f001e82', 'fa842696-c4c0-43f4-81ff-b0b7e929def8', '8becd05d-e45d-4d1f-9a98-1bb39f001e82'), -- compartilhado com Bob
+('a30f45df-54bf-484c-8741-f07f4de7d956:f0ff2a15-b801-4360-ad97-319bb3baebec', 'a30f45df-54bf-484c-8741-f07f4de7d956', 'f0ff2a15-b801-4360-ad97-319bb3baebec'); -- compartilhado com Charlie
 
 INSERT INTO items (id, list_id, name, target_count, owned_count) VALUES
 ('8ad8cd01-2e00-4e2c-8f65-9960eb559c43', 'fa842696-c4c0-43f4-81ff-b0b7e929def8', 'Leite', 2, 1),

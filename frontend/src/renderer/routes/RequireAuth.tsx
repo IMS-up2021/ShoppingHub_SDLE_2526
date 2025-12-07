@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import { setOnlineStatus } from "../services/onlineStatus";
 import LoadingScreen from "../components/LoadingScreen";
+import { jwtDecode } from "jwt-decode";
 
 export default function RequireAuth() {
     const [loading, setLoading] = useState(true);

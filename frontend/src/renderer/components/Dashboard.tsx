@@ -24,6 +24,8 @@ import { getLocalDb, getLocalListsTable, getLocalItemsFromList,
   removeLocalListUser} from "../db/localDb";
 import { getServerUserData, getLocalUserData, getServerUser } from "../services/userService";
 import { getOnlineStatus, setOnlineStatus } from "../services/onlineStatus";
+import { jwtDecode } from "jwt-decode";
+
 
 const SYNC_INTERVAL_MS = 60000; // predefined periodic sync interval
 
@@ -38,6 +40,8 @@ const Dashboard: React.FC = () => {
   const [items, setItems] = useState<any[]>([]);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [selectedListName, setSelectedListName] = useState<string | null>(null);
+
+  const [user, setUser] = useState<any>(null);
 
   const [search, setSearch] = useState("");
 
@@ -61,6 +65,15 @@ const Dashboard: React.FC = () => {
   const [newItemName, setNewItemName] = useState("");
   const [newItemOwned, setNewItemOwned] = useState(0);
   const [newItemTarget, setNewItemTarget] = useState(1);
+
+  /** Load User From Token */
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+
+    const decoded = jwtDecode(token);
+    setUser(decoded);
+  }, []);
 
   // Edit Item State
   const [editItemOpen, setEditItemOpen] = useState(false);
@@ -133,7 +146,8 @@ const Dashboard: React.FC = () => {
       }
 
       let serverData = await getServerUserData();
-        
+      console.log(`[SYNC] Raw server data sample - first list updated_at:`, serverData!.allLists[0]?.updated_at, `type: ${typeof serverData!.allLists[0]?.updated_at}`);
+      console.log(`[SYNC] Raw server data sample - first item updated_at:`, serverData!.allItems[0]?.updated_at, `type: ${typeof serverData!.allItems[0]?.updated_at}`);
         
       let localData = await getLocalUserData();
 
@@ -169,13 +183,17 @@ const Dashboard: React.FC = () => {
         }
 
         if (localList && serverList) {
-
           // last-write-wins
-          const ua = localList.updated_at ? Date.parse(localList.updated_at) : -1;
-          const ub = serverList.updated_at ? Date.parse(serverList.updated_at) : -1;
-          const newer = ub >= ua ? serverList : localList;
+          // Handle timestamps: could be number, string number, or ISO string
+          const ua = localList.updated_at ? Number(localList.updated_at) : -1;
+          const ub = serverList.updated_at ? Number(serverList.updated_at) : -1;
+          const isLocalNewer = ua > ub;
 
-          if (newer === localList) {
+          console.log(`[SYNC LIST ${id}] ua=${ua}, ub=${ub}, isLocalNewer=${isLocalNewer}`);
+
+
+          // Special case: if local is newer AND marked as deleted, delete on both
+          if (isLocalNewer) {
             const status = String(localList.sync_status || '').toLowerCase();
             if (status === 'deleted') {
               await deleteLocalList(id);
@@ -187,6 +205,9 @@ const Dashboard: React.FC = () => {
               continue;
             }
           }
+
+          // Otherwise: last-write-wins (sync newer to both)
+          const newer = isLocalNewer ? localList : serverList;
           await upsertLocalList(newer);
           await upsertServerList(newer);
         }
@@ -219,22 +240,38 @@ const Dashboard: React.FC = () => {
         }
 
         if (localItem && serverItem) {
-          const ua = localItem.updated_at ? Date.parse(localItem.updated_at) : -1;
-          const ub = serverItem.updated_at ? Date.parse(serverItem.updated_at) : -1;
-          const newer = ub >= ua ? serverItem : localItem;
+          // last-write-wins
+          // Handle timestamps: could be number, string number, or ISO string
+          const parseTimestamp = (ts: any) => {
+            if (!ts && ts !== 0) return -1;
+            if (typeof ts === 'number') return ts;
+            const num = Number(ts);
+            if (!isNaN(num)) return num;
+            const parsed = Date.parse(ts);
+            return parsed;
+          };
+          
+          const ua = parseTimestamp(localItem.updated_at);
+          const ub = parseTimestamp(serverItem.updated_at);
+          const isLocalNewer = ua > ub;
 
-            if (newer === localItem) {
+
+          // Special case: if local is newer AND marked as deleted, delete on both
+          if (isLocalNewer) {
             const status = String(localItem.sync_status || '').toLowerCase();
             if (status === 'deleted') {
               await deleteLocalItem(id);
               try {
-              await deleteItem(id);
+                await deleteItem(id);
               } catch (_) {
-              // ignore if already deleted on server
+                // ignore if already deleted on server
               }
               continue;
             }
-            }
+          }
+
+          // Otherwise: last-write-wins (sync newer to both)
+          const newer = isLocalNewer ? localItem : serverItem;
           await upsertLocalItem(newer);
           await upsertServerItem(newer);
         }
@@ -297,6 +334,7 @@ const Dashboard: React.FC = () => {
   // Initial load: run once on mount to sync and load lists
   useEffect(() => {
     (async () => {
+      await loadLists();
       await syncDbs();
       await loadLists();
     })();
@@ -323,7 +361,7 @@ const Dashboard: React.FC = () => {
 
   /* ---------------- HANDLERS: CREATE ---------------- */
   const handleCreateList = async () => {
-    if (!newListName.trim()) return;
+    if (!newListName.trim() || !user) return;
     try {
       const newName = newListName.trim();
       const created = await createLocalList(newName);
@@ -852,25 +890,25 @@ const Dashboard: React.FC = () => {
                     <ListItem key={it.id} disablePadding sx={{ mb: 1 }}>
                       <Paper
                         variant="outlined"
-                        sx={{ 
-                          width: "100%", 
-                          p: 1.5, 
-                          display: 'flex', 
-                          justifyContent: 'space-between', 
+                        sx={{
+                          width: "100%",
+                          p: 1.5,
+                          display: 'flex',
+                          justifyContent: 'space-between',
                           alignItems: 'center',
                           bgcolor: isAcquired ? "#f9f9f9" : "#fff",
                           borderColor: isAcquired ? "grey.300" : "grey.400"
                         }}
                       >
                         <Box display="flex" alignItems="center" gap={1}>
-                          <Checkbox 
+                          <Checkbox
                             checked={isAcquired}
                             onChange={() => handleToggleItem(it)}
                             color="success"
                           />
-                          <Typography 
+                          <Typography
                             variant="body1"
-                            sx={{ 
+                            sx={{
                               textDecoration: isAcquired ? 'line-through' : 'none',
                               color: isAcquired ? 'text.secondary' : 'text.primary',
                               fontWeight: isAcquired ? 'normal' : '500'
@@ -928,14 +966,14 @@ const Dashboard: React.FC = () => {
       </Box>
 
       {/* --- DIALOGS --- */}
-      
+
       {/* 1. New List */}
       <Dialog open={newListOpen} onClose={() => setNewListOpen(false)}>
         <DialogTitle>Nova lista</DialogTitle>
         <DialogContent>
-          <TextField 
-            autoFocus margin="dense" fullWidth label="Nome da lista" 
-            value={newListName} onChange={(e) => setNewListName(e.target.value)} 
+          <TextField
+            autoFocus margin="dense" fullWidth label="Nome da lista"
+            value={newListName} onChange={(e) => setNewListName(e.target.value)}
           />
         </DialogContent>
         <DialogActions>
@@ -948,10 +986,10 @@ const Dashboard: React.FC = () => {
       <Dialog open={newItemOpen} onClose={() => setNewItemOpen(false)}>
         <DialogTitle>Novo item</DialogTitle>
         <DialogContent>
-          <TextField 
-            autoFocus margin="dense" fullWidth label="Nome do item" 
-            value={newItemName} onChange={(e) => setNewItemName(e.target.value)} 
-            sx={{ mb: 2 }} 
+          <TextField
+            autoFocus margin="dense" fullWidth label="Nome do item"
+            value={newItemName} onChange={(e) => setNewItemName(e.target.value)}
+            sx={{ mb: 2 }}
           />
           <TextField 
             fullWidth type="number" label="Quantidade Atual" 
@@ -973,10 +1011,10 @@ const Dashboard: React.FC = () => {
       <Dialog open={editItemOpen} onClose={() => setEditItemOpen(false)}>
         <DialogTitle>Editar item</DialogTitle>
         <DialogContent>
-          <TextField 
-            autoFocus margin="dense" fullWidth label="Nome do item" 
-            value={editItemName} onChange={(e) => setEditItemName(e.target.value)} 
-            sx={{ mb: 2 }} 
+          <TextField
+            autoFocus margin="dense" fullWidth label="Nome do item"
+            value={editItemName} onChange={(e) => setEditItemName(e.target.value)}
+            sx={{ mb: 2 }}
           />
           <TextField 
             fullWidth type="number" label="Quantidade Atual" 

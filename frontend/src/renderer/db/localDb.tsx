@@ -153,17 +153,17 @@ export async function upsertLocalList(list: any): Promise<void> {
 
 		if (shouldUpdate) {
 			const updateStmt = database.prepare(
-				"UPDATE shopping_lists SET name = ?, owner_id = ?, sync_status = 'synced', updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ?"
+				"UPDATE shopping_lists SET name = ?, owner_id = ?, sync_status = 'synced', updated_at = ? WHERE id = ?"
 			);
-			updateStmt.bind([list.name, list.owner_id, list.updated_at ?? null, list.id]);
+			updateStmt.bind([list.name, list.owner_id, list.updated_at ?? Date.now(), list.id]);
 			updateStmt.step();
 			updateStmt.free();
 		}
 	} else {
 		const insertStmt = database.prepare(
-			"INSERT INTO shopping_lists (id, name, owner_id, sync_status, updated_at) VALUES (?, ?, ?, 'synced', COALESCE(?, CURRENT_TIMESTAMP))"
+			"INSERT INTO shopping_lists (id, name, owner_id, sync_status, updated_at) VALUES (?, ?, ?, 'synced', ?)"
 		);
-		insertStmt.bind([list.id, list.name, list.owner_id, list.updated_at ?? null]);
+		insertStmt.bind([list.id, list.name, list.owner_id, list.updated_at ?? Date.now()]);
 		insertStmt.step();
 		insertStmt.free();
 	}
@@ -188,17 +188,17 @@ export async function upsertLocalItem(item: any): Promise<void> {
 
 		if (shouldUpdate) {
 			const updateStmt = database.prepare(
-				"UPDATE items SET list_id = ?, name = ?, target_count = ?, owned_count = ?, sync_status = 'synced', updated_at = COALESCE(?, CURRENT_TIMESTAMP) WHERE id = ?"
+				"UPDATE items SET list_id = ?, name = ?, target_count = ?, owned_count = ?, sync_status = 'synced', updated_at = ? WHERE id = ?"
 			);
-			updateStmt.bind([item.list_id, item.name, item.target_count ?? 1, item.owned_count ?? 0, item.updated_at ?? null, item.id]);
+			updateStmt.bind([item.list_id, item.name, item.target_count ?? 1, item.owned_count ?? 0, item.updated_at ?? Date.now(), item.id]);
 			updateStmt.step();
 			updateStmt.free();
 		}
 	} else {
 		const insertStmt = database.prepare(
-			"INSERT INTO items (id, list_id, name, target_count, owned_count, sync_status, updated_at) VALUES (?, ?, ?, ?, ?, 'synced', COALESCE(?, CURRENT_TIMESTAMP))"
+			"INSERT INTO items (id, list_id, name, target_count, owned_count, sync_status, updated_at) VALUES (?, ?, ?, ?, ?, 'synced', ?)"
 		);
-		insertStmt.bind([item.id, item.list_id, item.name, item.target_count ?? 1, item.owned_count ?? 0, item.updated_at ?? null]);
+		insertStmt.bind([item.id, item.list_id, item.name, item.target_count ?? 1, item.owned_count ?? 0, item.updated_at ?? Date.now()]);
 		insertStmt.step();
 		insertStmt.free();
 	}
@@ -229,10 +229,11 @@ export async function createLocalList(name: string): Promise<string> {
 	const database = await getLocalDb();
 	const id = crypto.randomUUID();
 	const userId = localStorage.getItem('user_id')
+	const now = Date.now();
 	const insertStmt = database.prepare(
-		"INSERT INTO shopping_lists (id, name, owner_id, created_at, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+		"INSERT INTO shopping_lists (id, name, owner_id, created_at, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?)"
 	);
-	insertStmt.bind([id, name, userId]);
+	insertStmt.bind([id, name, userId, now]);
 	insertStmt.step();
 	insertStmt.free();
 	persistLocalDb();
@@ -242,10 +243,11 @@ export async function createLocalList(name: string): Promise<string> {
 export async function createLocalItem(listId: string, name: string, ownedCount: number, targetCount: number): Promise<string> {
 	const database = await getLocalDb();
 	const id = crypto.randomUUID();
+	const now = Date.now();
 	const insertStmt = database.prepare(
-		"INSERT INTO items (id, list_id, name, target_count, owned_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+		"INSERT INTO items (id, list_id, name, target_count, owned_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)"
 	);
-	insertStmt.bind([id, listId, name, targetCount, ownedCount]);
+	insertStmt.bind([id, listId, name, targetCount, ownedCount, now]);
 	insertStmt.step();
 	insertStmt.free();
 	persistLocalDb();
@@ -272,10 +274,11 @@ export async function deleteLocalList(listId: string): Promise<void> {
 
 export async function markDeletedLocalList(listId: string): Promise<void> {
 	const database = await getLocalDb();
+	const now = Date.now();
 	const stmt = database.prepare(
-		"UPDATE shopping_lists SET sync_status = 'deleted', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+		"UPDATE shopping_lists SET sync_status = 'deleted', updated_at = ? WHERE id = ?"
 	);
-	stmt.bind([listId]);
+	stmt.bind([now, listId]);
 	stmt.step();
 	stmt.free();
 	persistLocalDb();
@@ -283,10 +286,11 @@ export async function markDeletedLocalList(listId: string): Promise<void> {
 
 export async function markDeletedLocalItem(itemId: string): Promise<void> {
 	const database = await getLocalDb();
+	const now = Date.now();
 	const stmt = database.prepare(
-		"UPDATE items SET sync_status = 'deleted', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+		"UPDATE items SET sync_status = 'deleted', updated_at = ? WHERE id = ?"
 	);
-	stmt.bind([itemId]);
+	stmt.bind([now, itemId]);
 	stmt.step();
 	stmt.free();
 	persistLocalDb();
@@ -294,10 +298,11 @@ export async function markDeletedLocalItem(itemId: string): Promise<void> {
 
 export async function updateLocalList(listId: string, name: string): Promise<void> {
 	const database = await getLocalDb();
+	const now = Date.now();
 	const stmt = database.prepare(
-		"UPDATE shopping_lists SET name = ?, sync_status = 'pending', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+		"UPDATE shopping_lists SET name = ?, sync_status = 'pending', updated_at = ? WHERE id = ?"
 	);
-	stmt.bind([name, listId]);
+	stmt.bind([name, now, listId]);
 	stmt.step();
 	stmt.free();
 	persistLocalDb();
@@ -305,10 +310,11 @@ export async function updateLocalList(listId: string, name: string): Promise<voi
 
 export async function updateLocalItem(itemId: string, name: string, ownedCount: number, targetCount: number): Promise<void> {
 	const database = await getLocalDb();
+	const now = Date.now();
 	const stmt = database.prepare(
-		"UPDATE items SET name = ?, owned_count = ?, target_count = ?, sync_status = 'pending', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+		"UPDATE items SET name = ?, owned_count = ?, target_count = ?, sync_status = 'pending', updated_at = ? WHERE id = ?"
 	);
-	stmt.bind([name, ownedCount, targetCount, itemId]);
+	stmt.bind([name, ownedCount, targetCount, now, itemId]);
 	stmt.step();
 	stmt.free();
 	persistLocalDb();

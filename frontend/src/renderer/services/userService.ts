@@ -78,7 +78,7 @@ export async function getServerUserData() {
 	const userId = user?.id
 	if (!userId) throw new Error('No server user id')
 
-	const ownedLists: any[] = await getLists()
+	const ownedLists: any[] = await getLists(userId)
 	const sharedLists: any[] = await getSharedLists()
 	const targetLists = [...ownedLists, ...sharedLists]
 	const allItems = (
