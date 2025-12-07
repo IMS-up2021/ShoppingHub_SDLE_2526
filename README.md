@@ -18,7 +18,13 @@ A full-stack shopping list application that includes:
 ### Run everything
 
 ```bash
-./run.sh
+./run.sh $NUM_SERVERS
+```
+
+Example of 6 servers:
+
+```bash
+./run.sh 6
 ```
 
 This launches:

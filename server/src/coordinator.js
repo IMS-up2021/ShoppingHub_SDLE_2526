@@ -20,8 +20,6 @@ dotenv.config();
  *   W = 2  → 2 workers must confirm a write.
  *   R = 2  → 2 workers must return a row for a read.
  *
- * With only 1 worker:
- *   N = 1, W = 1, R = 1
  */
 const WORKER_COUNT = Number(process.env.WORKER_COUNT || 1);
 

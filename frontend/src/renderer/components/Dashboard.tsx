@@ -175,8 +175,14 @@ const Dashboard: React.FC = () => {
   };
 
   /* ---------------- FILTER ---------------- */
-  const filteredLists = lists.filter(l => l.name.toLowerCase().includes(search));
-  const filteredItems = items.filter(it => it.name.toLowerCase().includes(search));
+  const filteredLists = lists.filter(l =>
+    (l.name || "").toLowerCase().includes(search)
+  );
+
+  const filteredItems = items.filter(it =>
+    (it.name || "").toLowerCase().includes(search)
+  );
+
 
   return (
     <Box display="flex" flexDirection="column" minHeight="100vh">

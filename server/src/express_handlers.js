@@ -25,20 +25,34 @@ const JWT_SECRET = process.env.JWT_SECRET || "supersecretkey";
  *  - All responses must use: { status, body }
  * =======================================================================
  */
+
 export async function dispatchRequest(reqObj) {
   try {
     const method = reqObj.method;
     const url = reqObj.url;
 
-    /**
-     * Body comes from LB as a raw string.
-     * Try JSON.parse, otherwise treat as plain text.
-     */
+    // Parse body
     let body = null;
     if (reqObj.body) {
       try { body = JSON.parse(reqObj.body); }
       catch { body = reqObj.body; }
     }
+
+    // ------------------- AUTH PARSING -------------------
+    let user = null;
+
+    try {
+      const auth = reqObj.headers?.authorization || reqObj.headers?.Authorization;
+      if (auth?.startsWith("Bearer ")) {
+        const token = auth.slice(7);
+        user = jwt.verify(token, JWT_SECRET);
+      }
+    } catch (e) {
+      console.log("JWT decode failed:", e.message);
+    }
+
+    reqObj.user = user;
+    // -----------------------------------------------------
 
     /* ==========================================================
      *  REGISTER USER  (POST /api/register)
@@ -46,14 +60,22 @@ export async function dispatchRequest(reqObj) {
     if (method === "POST" && url === "/api/register") {
       const { username, email, password } = body || {};
 
-      // Required field validation
       if (!username || !email || !password)
         return { status: 400, body: { error: "Missing fields" } };
+
+      // Email already exists?
+      const emailRows = await queryTable("users", { email });
+      if (emailRows.length > 0)
+        return { status: 400, body: { error: "Este email já está registado." } };
+
+      // Username already exists?
+      const usernameRows = await queryTable("users", { username });
+      if (usernameRows.length > 0)
+        return { status: 400, body: { error: "O nome de utilizador já existe." } };
 
       const id = uuidv4();
       const hashed = await bcrypt.hash(password, 10);
 
-      // Row to store in Dynamo cluster
       const cols = {
         id,
         username,
@@ -62,12 +84,10 @@ export async function dispatchRequest(reqObj) {
         created_at: new Date().toISOString()
       };
 
-      // Write via Dynamo PUT
       const wr = await putRow("users", "id", id, cols);
       if (!wr.ok)
         return { status: 500, body: { error: "user create failed" } };
 
-      // Create a JWT token for client auto-login
       const token = jwt.sign({ id, username, email }, JWT_SECRET, {
         expiresIn: "7d"
       });
@@ -84,19 +104,16 @@ export async function dispatchRequest(reqObj) {
       if (!email || !password)
         return { status: 400, body: { error: "Missing fields" } };
 
-      // Read user(s) by email using Dynamo QUERY
       const rows = await queryTable("users", { email });
       if (!rows || rows.length === 0)
-        return { status: 401, body: { error: "invalid credentials" } };
+        return { status: 401, body: { error: "Credenciais inválidas." } };
 
-      // Choose newest version (Dynamo read repair model)
       rows.sort((a, b) => Number(b.updated_at || 0) - Number(a.updated_at || 0));
       const user = rows[0];
 
-      // Verify password
       const match = await bcrypt.compare(password, user.password);
       if (!match)
-        return { status: 401, body: { error: "invalid credentials" } };
+        return { status: 401, body: { error: "Credenciais inválidas." } };
 
       const token = jwt.sign(
         { id: user.id, username: user.username, email: user.email },
@@ -105,6 +122,23 @@ export async function dispatchRequest(reqObj) {
       );
 
       return { status: 200, body: { token } };
+    }
+
+    /* ==========================================================
+     *  AUTHENTICATED USER (GET /api/me)
+     * ========================================================== */
+    if (method === "GET" && url === "/api/me") {
+      if (!reqObj.user)
+        return { status: 401, body: { error: "unauthorized" } };
+
+      const rows = await queryTable("users", { id: reqObj.user.id });
+      if (!rows.length)
+        return { status: 404, body: { error: "not found" } };
+
+      const user = rows[0];
+      delete user.password;
+
+      return { status: 200, body: user };
     }
 
     /* ==========================================================
@@ -129,12 +163,11 @@ export async function dispatchRequest(reqObj) {
     }
 
     /* ==========================================================
-     *  GET LISTS FOR A USER  (GET /api/lists?owner_id=xxx)
+     *  GET LISTS FOR A USER (GET /api/lists?owner_id=xxx)
      * ========================================================== */
     if (method === "GET" && /^\/api\/lists(\?|$)/.test(url)) {
       const params = {};
 
-      // Parse ?owner_id=...
       if (url.includes("?")) {
         const query = url.split("?")[1];
         for (const p of query.split("&")) {
@@ -151,6 +184,29 @@ export async function dispatchRequest(reqObj) {
       });
 
       return { status: 200, body: rows };
+    }
+
+    /* ==========================================================
+     *  DELETE SHOPPING LIST (DELETE /api/lists/:id)
+     * ========================================================== */
+    const matchDeleteList = url.match(/^\/api\/lists\/([^/]+)\/?$/);
+    if (method === "DELETE" && matchDeleteList) {
+      const id = matchDeleteList[1];
+
+      const lists = await queryTable("shopping_lists", { id });
+      if (!lists.length)
+        return { status: 404, body: { error: "Lista não encontrada." } };
+
+      const list = lists[0];
+
+      if (reqObj.user?.id !== list.owner_id)
+        return { status: 403, body: { error: "Sem permissão." } };
+
+      const wr = await deleteRow("shopping_lists", "id", id);
+      if (!wr.ok)
+        return { status: 500, body: { error: "delete failed" } };
+
+      return { status: 200, body: { message: "Lista deletada com sucesso." } };
     }
 
     /* ==========================================================
@@ -188,16 +244,31 @@ export async function dispatchRequest(reqObj) {
     }
 
     /* ==========================================================
-     *  UPDATE ITEM OWNED COUNT  (POST /api/items/:id/update_owned)
+     *  UPDATE ITEM (PUT /api/items/:id)
      * ========================================================== */
-    const matchUpdate = url.match(/^\/api\/items\/([^/]+)\/update_owned\/?$/);
-    if (method === "POST" && matchUpdate) {
-      const id = matchUpdate[1];
+    const matchUpdateItem = url.match(/^\/api\/items\/([^/]+)\/?$/);
+    if (method === "PUT" && matchUpdateItem) {
+      const id = matchUpdateItem[1];
+      const { name, target_count } = body || {};
+
+      const wr = await putRow("items", "id", id, { name, target_count });
+      if (!wr.ok)
+        return { status: 500, body: { error: "update failed" } };
+
+      // Return updated item so frontend state stays valid
+      const updatedRows = await queryTable("items", { id });
+      return { status: 200, body: updatedRows[0] };
+    }
+
+    /* ==========================================================
+     *  UPDATE ITEM OWNED COUNT (PATCH /api/items/:id/owned)
+     * ========================================================== */
+    const matchOwned = url.match(/^\/api\/items\/([^/]+)\/owned\/?$/);
+    if (method === "PATCH" && matchOwned) {
+      const id = matchOwned[1];
       const { owned_count } = body || {};
 
-      const cols = { owned_count };
-
-      const wr = await putRow("items", "id", id, cols);
+      const wr = await putRow("items", "id", id, { owned_count });
       if (!wr.ok)
         return { status: 500, body: { error: "update failed" } };
 
@@ -205,17 +276,17 @@ export async function dispatchRequest(reqObj) {
     }
 
     /* ==========================================================
-     *  DELETE ITEM  (DELETE /api/items/:id)
+     *  DELETE ITEM (DELETE /api/items/:id)
      * ========================================================== */
-    const matchDelete = url.match(/^\/api\/items\/([^/]+)\/?$/);
-    if (method === "DELETE" && matchDelete) {
-      const id = matchDelete[1];
+    const matchDeleteItem = url.match(/^\/api\/items\/([^/]+)\/?$/);
+    if (method === "DELETE" && matchDeleteItem) {
+      const id = matchDeleteItem[1];
 
       const wr = await deleteRow("items", "id", id);
       if (!wr.ok)
         return { status: 500, body: { error: "delete failed" } };
 
-      return { status: 200, body: { ok: true } };
+      return { status: 200, body: { message: "Item deletado com sucesso." } };
     }
 
     /* ==========================================================
