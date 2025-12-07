@@ -311,10 +311,21 @@ export async function updateLocalList(listId: string, name: string): Promise<voi
 export async function updateLocalItem(itemId: string, name: string, ownedCount: number, targetCount: number): Promise<void> {
 	const database = await getLocalDb();
 	const now = Date.now();
+	
+	// Get current sync_status to preserve 'created' priority
+	const checkStmt = database.prepare("SELECT sync_status FROM items WHERE id = ?");
+	checkStmt.bind([itemId]);
+	const exists = checkStmt.step();
+	const current = exists ? checkStmt.getAsObject() : null;
+	checkStmt.free();
+	
+	const currentStatus = current?.sync_status as string || 'pending';
+	const newStatus = currentStatus === 'created' ? 'created' : 'pending';
+	
 	const stmt = database.prepare(
-		"UPDATE items SET name = ?, owned_count = ?, target_count = ?, sync_status = 'pending', updated_at = ? WHERE id = ?"
+		"UPDATE items SET name = ?, owned_count = ?, target_count = ?, sync_status = ?, updated_at = ? WHERE id = ?"
 	);
-	stmt.bind([name, ownedCount, targetCount, now, itemId]);
+	stmt.bind([name, ownedCount, targetCount, newStatus, now, itemId]);
 	stmt.step();
 	stmt.free();
 	persistLocalDb();

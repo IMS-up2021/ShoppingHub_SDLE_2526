@@ -146,9 +146,6 @@ const Dashboard: React.FC = () => {
       }
 
       let serverData = await getServerUserData();
-      console.log(`[SYNC] Raw server data sample - first list updated_at:`, serverData!.allLists[0]?.updated_at, `type: ${typeof serverData!.allLists[0]?.updated_at}`);
-      console.log(`[SYNC] Raw server data sample - first item updated_at:`, serverData!.allItems[0]?.updated_at, `type: ${typeof serverData!.allItems[0]?.updated_at}`);
-        
       let localData = await getLocalUserData();
 
       // Build maps for quick lookup
@@ -188,9 +185,6 @@ const Dashboard: React.FC = () => {
           const ua = localList.updated_at ? Number(localList.updated_at) : -1;
           const ub = serverList.updated_at ? Number(serverList.updated_at) : -1;
           const isLocalNewer = ua > ub;
-
-          console.log(`[SYNC LIST ${id}] ua=${ua}, ub=${ub}, isLocalNewer=${isLocalNewer}`);
-
 
           // Special case: if local is newer AND marked as deleted, delete on both
           if (isLocalNewer) {
