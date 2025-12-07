@@ -1,33 +1,41 @@
-DROP TABLE IF EXISTS list_users CASCADE;
-DROP TABLE IF EXISTS items CASCADE;
-DROP TABLE IF EXISTS shopping_lists CASCADE;
-DROP TABLE IF EXISTS users CASCADE;
-
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
+-- --------------------------------------------
+-- USERS
+-- --------------------------------------------
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     username VARCHAR(50) UNIQUE NOT NULL,
     email VARCHAR(100) UNIQUE NOT NULL,
     password VARCHAR(255) NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    updated_at BIGINT
 );
 
+-- --------------------------------------------
+-- SHOPPING LISTS
+-- --------------------------------------------
 CREATE TABLE shopping_lists (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     name VARCHAR(100) NOT NULL,
     owner_id UUID REFERENCES users(id) ON DELETE CASCADE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    updated_at BIGINT
 );
 
+-- --------------------------------------------
+-- LIST USERS (JOIN TABLE)
+-- --------------------------------------------
 CREATE TABLE list_users (
     list_id UUID REFERENCES shopping_lists(id) ON DELETE CASCADE,
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    updated_at BIGINT,
     PRIMARY KEY (list_id, user_id)
 );
 
+-- --------------------------------------------
+-- ITEMS
+-- --------------------------------------------
 CREATE TABLE items (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     list_id UUID REFERENCES shopping_lists(id) ON DELETE CASCADE,
@@ -36,5 +44,15 @@ CREATE TABLE items (
     owned_count INT DEFAULT 0,
     acquired BOOLEAN GENERATED ALWAYS AS (owned_count >= target_count) STORED,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    updated_at BIGINT
+);
+
+-- --------------------------------------------
+-- HINTED HANDOFF TABLE
+-- --------------------------------------------
+CREATE TABLE hinted_handoff (
+    id SERIAL PRIMARY KEY,
+    target_node TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW()
 );

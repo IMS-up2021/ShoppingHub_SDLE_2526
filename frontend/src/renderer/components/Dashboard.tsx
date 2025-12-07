@@ -7,19 +7,22 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import { getLists, createList, deleteList } from "../services/listsService";
-import { 
-  getItems, 
-  createItem, 
-  deleteItem, 
-  updateItem, 
-  updateItemOwned 
+import {
+  getItems,
+  createItem,
+  deleteItem,
+  updateItem,
+  updateItemOwned
 } from "../services/itemsService";
+import { jwtDecode } from "jwt-decode";
 
 const Dashboard: React.FC = () => {
   /* ---------------- STATE ---------------- */
   const [lists, setLists] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
+
+  const [user, setUser] = useState<any>(null);
 
   const [search, setSearch] = useState("");
 
@@ -32,6 +35,15 @@ const Dashboard: React.FC = () => {
   const [newItemName, setNewItemName] = useState("");
   const [newItemTarget, setNewItemTarget] = useState(1);
 
+  /** Load User From Token */
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+
+    const decoded = jwtDecode(token);
+    setUser(decoded);
+  }, []);
+
   // Edit Item State
   const [editItemOpen, setEditItemOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
@@ -40,8 +52,10 @@ const Dashboard: React.FC = () => {
 
   /* ---------------- LOAD DATA ---------------- */
   const loadLists = async () => {
+    if (!user) return;
+
     try {
-      const data = await getLists();
+      const data = await getLists(user.id);
       setLists(data);
       if (data.length > 0 && !selectedListId) setSelectedListId(data[0].id);
     } catch (err) {
@@ -58,14 +72,19 @@ const Dashboard: React.FC = () => {
     }
   };
 
-  useEffect(() => { loadLists(); }, []);
-  useEffect(() => { if (selectedListId) loadItems(selectedListId); }, [selectedListId]);
+  useEffect(() => {
+    if (user) loadLists();
+  }, [user]);
+
+  useEffect(() => {
+    if (selectedListId) loadItems(selectedListId);
+  }, [selectedListId]);
 
   /* ---------------- HANDLERS: CREATE ---------------- */
   const handleCreateList = async () => {
-    if (!newListName.trim()) return;
+    if (!newListName.trim() || !user) return;
     try {
-      const created = await createList(newListName);
+      const created = await createList(newListName, user.id);
       setLists(prev => [...prev, created]);
       setNewListName("");
       setNewListOpen(false);
@@ -142,16 +161,16 @@ const Dashboard: React.FC = () => {
     const newOwnedCount = isAcquired ? 0 : item.target_count;
 
     try {
-        setItems(prev => prev.map(it => 
-            it.id === item.id 
-            ? { ...it, owned_count: newOwnedCount } 
-            : it
-        ));
-        await updateItemOwned(item.id, newOwnedCount);
-        
+      setItems(prev => prev.map(it =>
+        it.id === item.id
+          ? { ...it, owned_count: newOwnedCount }
+          : it
+      ));
+      await updateItemOwned(item.id, newOwnedCount);
+
     } catch (err) {
-        console.error("Error toggling item:", err);
-        loadItems(selectedListId!); 
+      console.error("Error toggling item:", err);
+      loadItems(selectedListId!);
     }
   };
 
@@ -204,9 +223,9 @@ const Dashboard: React.FC = () => {
                     {l.name}
                   </Typography>
                   <IconButton
-                    onClick={(e) => { 
-                      e.stopPropagation(); 
-                      handleDeleteList(l.id); 
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteList(l.id);
                     }}
                     size="small"
                     sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
@@ -235,25 +254,25 @@ const Dashboard: React.FC = () => {
                     <ListItem key={it.id} disablePadding sx={{ mb: 1 }}>
                       <Paper
                         variant="outlined"
-                        sx={{ 
-                          width: "100%", 
-                          p: 1.5, 
-                          display: 'flex', 
-                          justifyContent: 'space-between', 
+                        sx={{
+                          width: "100%",
+                          p: 1.5,
+                          display: 'flex',
+                          justifyContent: 'space-between',
                           alignItems: 'center',
                           bgcolor: isAcquired ? "#f9f9f9" : "#fff",
                           borderColor: isAcquired ? "grey.300" : "grey.400"
                         }}
                       >
                         <Box display="flex" alignItems="center" gap={1}>
-                          <Checkbox 
+                          <Checkbox
                             checked={isAcquired}
                             onChange={() => handleToggleItem(it)}
                             color="success"
                           />
-                          <Typography 
+                          <Typography
                             variant="body1"
-                            sx={{ 
+                            sx={{
                               textDecoration: isAcquired ? 'line-through' : 'none',
                               color: isAcquired ? 'text.secondary' : 'text.primary',
                               fontWeight: isAcquired ? 'normal' : '500'
@@ -263,17 +282,17 @@ const Dashboard: React.FC = () => {
                             {it.name} - {it.target_count}
                           </Typography>
                         </Box>
-                        
-                        <Box>
-                           <IconButton 
-                             onClick={() => handleOpenEdit(it)} 
-                             sx={{ color: 'grey.500', '&:hover': { color: 'primary.main' } }}
-                           >
-                             <EditIcon />
-                           </IconButton>
 
-                          <IconButton 
-                            onClick={() => handleDeleteItem(it.id)} 
+                        <Box>
+                          <IconButton
+                            onClick={() => handleOpenEdit(it)}
+                            sx={{ color: 'grey.500', '&:hover': { color: 'primary.main' } }}
+                          >
+                            <EditIcon />
+                          </IconButton>
+
+                          <IconButton
+                            onClick={() => handleDeleteItem(it.id)}
                             sx={{ color: 'grey.500', '&:hover': { color: 'red' } }}
                           >
                             <DeleteIcon />
@@ -304,14 +323,14 @@ const Dashboard: React.FC = () => {
       </Box>
 
       {/* --- DIALOGS --- */}
-      
+
       {/* 1. New List */}
       <Dialog open={newListOpen} onClose={() => setNewListOpen(false)}>
         <DialogTitle>Nova lista</DialogTitle>
         <DialogContent>
-          <TextField 
-            autoFocus margin="dense" fullWidth label="Nome da lista" 
-            value={newListName} onChange={(e) => setNewListName(e.target.value)} 
+          <TextField
+            autoFocus margin="dense" fullWidth label="Nome da lista"
+            value={newListName} onChange={(e) => setNewListName(e.target.value)}
           />
         </DialogContent>
         <DialogActions>
@@ -324,14 +343,14 @@ const Dashboard: React.FC = () => {
       <Dialog open={newItemOpen} onClose={() => setNewItemOpen(false)}>
         <DialogTitle>Novo item</DialogTitle>
         <DialogContent>
-          <TextField 
-            autoFocus margin="dense" fullWidth label="Nome do item" 
-            value={newItemName} onChange={(e) => setNewItemName(e.target.value)} 
-            sx={{ mb: 2 }} 
+          <TextField
+            autoFocus margin="dense" fullWidth label="Nome do item"
+            value={newItemName} onChange={(e) => setNewItemName(e.target.value)}
+            sx={{ mb: 2 }}
           />
-          <TextField 
-            fullWidth type="number" label="Quantidade Alvo" 
-            value={newItemTarget} onChange={(e) => setNewItemTarget(Number(e.target.value))} 
+          <TextField
+            fullWidth type="number" label="Quantidade Alvo"
+            value={newItemTarget} onChange={(e) => setNewItemTarget(Number(e.target.value))}
           />
         </DialogContent>
         <DialogActions>
@@ -344,14 +363,14 @@ const Dashboard: React.FC = () => {
       <Dialog open={editItemOpen} onClose={() => setEditItemOpen(false)}>
         <DialogTitle>Editar item</DialogTitle>
         <DialogContent>
-          <TextField 
-            autoFocus margin="dense" fullWidth label="Nome do item" 
-            value={editItemName} onChange={(e) => setEditItemName(e.target.value)} 
-            sx={{ mb: 2 }} 
+          <TextField
+            autoFocus margin="dense" fullWidth label="Nome do item"
+            value={editItemName} onChange={(e) => setEditItemName(e.target.value)}
+            sx={{ mb: 2 }}
           />
-          <TextField 
-            fullWidth type="number" label="Quantidade Alvo" 
-            value={editItemTarget} onChange={(e) => setEditItemTarget(Number(e.target.value))} 
+          <TextField
+            fullWidth type="number" label="Quantidade Alvo"
+            value={editItemTarget} onChange={(e) => setEditItemTarget(Number(e.target.value))}
           />
         </DialogContent>
         <DialogActions>
