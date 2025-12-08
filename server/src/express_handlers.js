@@ -290,6 +290,199 @@ export async function dispatchRequest(reqObj) {
     }
 
     /* ==========================================================
+     *  UPSERT SHOPPING LIST (POST /api/lists/upsert)
+     * ========================================================== */
+    if (method === "POST" && url === "/api/lists/upsert") {
+      const { id, name, owner_id, updated_at } = body || {};
+
+      const ownerId = owner_id || reqObj.user?.id;
+
+      const cols = {
+        id,
+        name: name || "Untitled",
+        owner_id: ownerId,
+        updated_at: updated_at || Date.now()
+      };
+
+      const wr = await putRow("shopping_lists", "id", id, cols);
+      if (!wr.ok)
+        return { status: 500, body: { error: "upsert list failed" } };
+
+      return { status: 200, body: cols };
+    }
+
+    /* ==========================================================
+     *  UPSERT ITEM (POST /api/items/upsert)
+     * ========================================================== */
+    if (method === "POST" && url === "/api/items/upsert") {
+      const { id, list_id, name, target_count, owned_count, updated_at } = body || {};
+
+      const cols = {
+        id,
+        list_id,
+        name,
+        target_count: target_count || 1,
+        owned_count: owned_count || 0,
+        updated_at: updated_at || Date.now()
+      };
+
+      const wr = await putRow("items", "id", id, cols);
+      if (!wr.ok)
+        return { status: 500, body: { error: "upsert item failed" } };
+
+      return { status: 200, body: cols };
+    }
+
+    /* ==========================================================
+     *  GET USER'S LISTS (GET /api/lists?owner_id=xxx OR all for user)
+     * ========================================================== */
+    if (method === "GET" && url.startsWith("/api/lists") && !url.includes("/items") && !url.includes("/shared") && !url.includes("/upsert")) {
+      if (!reqObj.user)
+        return { status: 401, body: { error: "unauthorized" } };
+
+      const rows = await queryTable("shopping_lists", {
+        owner_id: reqObj.user.id
+      });
+
+      return { status: 200, body: rows };
+    }
+
+    /* ==========================================================
+     *  GET LISTS SHARED WITH USER (GET /api/lists/shared)
+     * ========================================================== */
+    if (method === "GET" && url === "/api/lists/shared") {
+      if (!reqObj.user)
+        return { status: 401, body: { error: "unauthorized" } };
+
+      const rows = await queryTable("list_users", { user_id: reqObj.user.id });
+      
+      if (!rows || rows.length === 0)
+        return { status: 200, body: [] };
+
+      const listIds = rows.map(r => r.list_id);
+      const sharedLists = [];
+
+      for (const listId of listIds) {
+        const lists = await queryTable("shopping_lists", { id: listId });
+        if (lists && lists.length > 0) {
+          sharedLists.push(lists[0]);
+        }
+      }
+
+      return { status: 200, body: sharedLists };
+    }
+
+    /* ==========================================================
+     *  JOIN SHARED LIST (POST /api/shared/:id)
+     * ========================================================== */
+    const matchJoinList = url.match(/^\/api\/shared\/([^/]+)\/?$/);
+    if (method === "POST" && matchJoinList && !url.includes("/users")) {
+      if (!reqObj.user)
+        return { status: 401, body: { error: "unauthorized" } };
+
+      const id = matchJoinList[1];
+
+      const lists = await queryTable("shopping_lists", { id });
+      if (!lists || lists.length === 0)
+        return { status: 404, body: { error: "Lista não encontrada." } };
+
+      const list = lists[0];
+
+      if (list.owner_id === reqObj.user.id)
+        return { status: 400, body: { error: "Não pode juntar-se à sua própria lista." } };
+
+      const compositeKey = `${id}:${reqObj.user.id}`;
+      const existing = await queryTable("list_users", { id: compositeKey });
+
+      if (existing && existing.length > 0)
+        return { status: 400, body: { error: "Já faz parte desta lista." } };
+
+      const wr = await putRow("list_users", "id", compositeKey, {
+        id: compositeKey,
+        list_id: id,
+        user_id: reqObj.user.id,
+        updated_at: Date.now()
+      });
+
+      if (!wr.ok)
+        return { status: 500, body: { error: "failed to join list" } };
+
+      return { status: 200, body: { message: "Juntou-se à lista com sucesso." } };
+    }
+
+    /* ==========================================================
+     *  GET USERS WITH ACCESS TO LIST (GET /api/shared/:id/users)
+     * ========================================================== */
+    const matchListUsers = url.match(/^\/api\/shared\/([^/]+)\/users\/?$/);
+    if (method === "GET" && matchListUsers) {
+      if (!reqObj.user)
+        return { status: 401, body: { error: "unauthorized" } };
+
+      const id = matchListUsers[1];
+
+      const lists = await queryTable("shopping_lists", { id });
+      if (!lists || lists.length === 0)
+        return { status: 404, body: { error: "Lista não encontrada." } };
+
+      const list = lists[0];
+
+      if (list.owner_id !== reqObj.user.id)
+        return { status: 403, body: { error: "Sem permissão para visualizar utilizadores desta lista." } };
+
+      const rows = await queryTable("list_users", { list_id: id });
+
+      if (!rows || rows.length === 0)
+        return { status: 200, body: [] };
+
+      const users = [];
+      for (const row of rows) {
+        const userRows = await queryTable("users", { id: row.user_id });
+        if (userRows && userRows.length > 0) {
+          const user = userRows[0];
+          users.push({ id: user.id, username: user.username });
+        }
+      }
+
+      return { status: 200, body: users };
+    }
+
+    /* ==========================================================
+     *  REMOVE USER FROM LIST (DELETE /api/shared/:id/users/:userId)
+     * ========================================================== */
+    const matchRemoveUser = url.match(/^\/api\/shared\/([^/]+)\/users\/([^/]+)\/?$/);
+    if (method === "DELETE" && matchRemoveUser) {
+      if (!reqObj.user)
+        return { status: 401, body: { error: "unauthorized" } };
+
+      const [, listId, userId] = matchRemoveUser;
+      const isSelf = reqObj.user.id === userId;
+
+      if (!isSelf) {
+        const lists = await queryTable("shopping_lists", { id: listId });
+        if (!lists || lists.length === 0)
+          return { status: 404, body: { error: "Lista não encontrada." } };
+
+        const list = lists[0];
+        if (list.owner_id !== reqObj.user.id)
+          return { status: 403, body: { error: "Sem permissão para remover utilizadores desta lista." } };
+      }
+
+      const existing = await queryTable("list_users", {
+        list_id: listId,
+        user_id: userId
+      });
+
+      if (!existing || existing.length === 0)
+        return { status: 404, body: { error: "Utilizador não encontrado na lista." } };
+
+      // Use composite key for deletion
+      const compositeKey = `${listId}:${userId}`;
+      const wr = await deleteRow("list_users", "id", compositeKey);
+
+      return { status: 200, body: { message: isSelf ? "Saiu da lista." : "Utilizador removido da lista." } };
+    }
+
+    /* ==========================================================
      *  FALLBACK: 404 NOT FOUND
      * ========================================================== */
     return { status: 404, body: { error: "not found" } };

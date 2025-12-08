@@ -25,12 +25,13 @@ CREATE TABLE shopping_lists (
 
 -- --------------------------------------------
 -- LIST USERS (JOIN TABLE)
+-- Using single TEXT ID instead of composite key for Dynamo compatibility
 -- --------------------------------------------
 CREATE TABLE list_users (
+    id TEXT PRIMARY KEY,  -- Composite: "list_id:user_id"
     list_id UUID REFERENCES shopping_lists(id) ON DELETE CASCADE,
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-    updated_at BIGINT,
-    PRIMARY KEY (list_id, user_id)
+    updated_at BIGINT
 );
 
 -- --------------------------------------------

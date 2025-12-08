@@ -4,6 +4,8 @@ const theme = createTheme({
     palette: {
         primary: { main: '#4caf50' },
         success: { main: '#7fc48f' },
+        error: { main: '#f44336' },
+        warning: { main: '#ff9800' },
         background: { default: '#f5f5f5' },
         text: { primary: '#374151' }
     },
