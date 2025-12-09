@@ -2,14 +2,13 @@ services:
   postgres:
     image: postgres:15
     environment:
-      POSTGRES_DB: shoppingdb
-      POSTGRES_USER: postgres
       POSTGRES_PASSWORD: password
-    ports:
-      - "5433:5432"
+      POSTGRES_USER: postgres
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./src/database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5433:5432"
 
   lb:
     build:
@@ -20,6 +19,8 @@ services:
       - ./.env
     ports:
       - "8080:8080"
+    volumes:
+      - shared_cluster:/shared
     depends_on:
       - postgres
 
@@ -27,16 +28,18 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    entrypoint: ["node", "server.js"]
-    environment:
-      WORKER_COUNT: ${WORKER_COUNT}
+    entrypoint: ["bash", "start_with_postgres.sh"]
     env_file:
       - ./.env
+    environment:
+      WORKER_COUNT: ${WORKER_COUNT}
+    scale: ${WORKER_COUNT}
     volumes:
-      - shared-data:/shared
+      - shared_cluster:/shared 
+      - ./src/database/init.sql:/init.sql 
     depends_on:
       - postgres
 
 volumes:
   pgdata:
-  shared-data:
+  shared_cluster:

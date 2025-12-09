@@ -24,89 +24,150 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
-// Path to membership file (shared across workers via Docker volume)
 const SEED_FILE = process.env.SEED_FILE || "/shared/nodes.json";
+const HEARTBEAT_INTERVAL = 1000;  // 1 seconds
+const HEARTBEAT_TTL = 5000;      // 5 seconds before removing a dead node
 
-/**
- * ============================================================================
- * registerSelf(hostname, rpcAddr)
- * ----------------------------------------------------------------------------
- * Adds the current worker node to the cluster membership file.
- *
- * Steps:
- *   1. Construct this node's entry:
- *        - id: a unique identifier (usually container hostname)
- *        - zmq: the ZMQ endpoint this worker uses to receive RPCs
- *
- *   2. Ensure directory exists
- *   3. If membership file doesn't exist → create it with only this node
- *   4. Otherwise → load list, append self if not present
- *
- * Returns:
- *   Updated array of all known nodes
- * ============================================================================
- */
-export function registerSelf(hostname = os.hostname(), rpcAddr = null) {
+// Ensure the directory and file exist
+function ensureFile() {
+  const dir = path.dirname(SEED_FILE);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+  if (!fs.existsSync(SEED_FILE)) {
+    fs.writeFileSync(SEED_FILE, "[]");
+  }
+}
+
+function readMembers() {
+  ensureFile();
   try {
-    // Node identity information written to seed file
-    const entry = {
-      id: hostname,
-      zmq: rpcAddr || `tcp://${hostname}:${process.env.RPC_PORT || 6000}`
-    };
-
-    const dir = path.dirname(SEED_FILE);
-
-    // Ensure directory exists (Docker shared volume is mounted here)
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-
-    // First node to start → writes initial seed file
-    if (!fs.existsSync(SEED_FILE)) {
-      fs.writeFileSync(SEED_FILE, JSON.stringify([entry], null, 2));
-      return [entry];
-    }
-
-    // Load current membership list
-    const raw = fs.readFileSync(SEED_FILE);
-    const arr = JSON.parse(raw);
-
-    // If this node isn't already listed, append it
-    const exists = arr.find(e => e.id === entry.id);
-    if (!exists) {
-      arr.push(entry);
-      fs.writeFileSync(SEED_FILE, JSON.stringify(arr, null, 2));
-    }
-
-    return arr;
-
+    const raw = fs.readFileSync(SEED_FILE, "utf8");
+    return JSON.parse(raw);
   } catch (err) {
-    console.error("registerSelf error", err);
+    console.error("Error reading membership file:", err);
     return [];
   }
 }
 
+function writeMembers(arr) {
+  ensureFile();
+  try {
+    fs.writeFileSync(SEED_FILE, JSON.stringify(arr, null, 2));
+  } catch (err) {
+    console.error("Error writing membership file:", err);
+  }
+}
+
 /**
- * ============================================================================
- * getMembers()
- * ----------------------------------------------------------------------------
- * Reads and returns the cluster membership list from the shared JSON file.
- *
- * Used by:
- *   - coordinator.js to build the consistent hashing ring
- *   - any component that needs to know which nodes exist
- *
- * Returns:
- *   Array of nodes: [{ id, zmq }]
- * ============================================================================
+ * Register worker with:
+ *   - id
+ *   - zmq address
+ *   - dbUrl (required for coordinator)
+ *   - last_heartbeat timestamp
+ */
+export function registerSelf(hostname, zmqAddr, dbUrl) {
+  ensureFile();
+  const now = Date.now();
+
+  const entry = {
+    id: hostname,
+    zmq: zmqAddr,
+    dbUrl,
+    last_heartbeat: now
+  };
+
+  let members = readMembers();
+
+  // Remove old entry for same worker
+  members = members.filter(m => m.id !== hostname);
+
+  // Add the fresh entry
+  members.push(entry);
+
+  writeMembers(members);
+
+  console.log("Registered worker:", entry);
+
+  return entry;
+}
+
+/**
+ * Heartbeat every 5 seconds, updating:
+ *   - last_heartbeat
+ *   - dbUrl (in case worker restarts)
+ */
+export function startHeartbeat(dbUrl) {
+  const hostname = os.hostname();
+  const zmqAddr = `tcp://${hostname}:${process.env.RPC_PORT || 6000}`;
+
+  setInterval(() => {
+    let members = readMembers();
+    const now = Date.now();
+
+    let updated = false;
+
+    members = members.map(m => {
+      if (m.id === hostname) {
+        updated = true;
+        return {
+          ...m,
+          last_heartbeat: now,
+          dbUrl,        // keep DB URL up to date
+          zmq: zmqAddr  // keep zmq updated too
+        };
+      }
+      return m;
+    });
+
+    // If worker restarted and entry was missing
+    if (!updated) {
+      members.push({
+        id: hostname,
+        zmq: zmqAddr,
+        dbUrl,
+        last_heartbeat: now
+      });
+    }
+
+    writeMembers(members);
+  }, HEARTBEAT_INTERVAL);
+
+  console.log("Heartbeat started for", hostname);
+}
+
+/**
+ * Get only alive members (workers)
  */
 export function getMembers() {
-  try {
-    if (!fs.existsSync(SEED_FILE)) return [];
-    const raw = fs.readFileSync(SEED_FILE);
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error("getMembers error", err);
-    return [];
+  let members = readMembers();
+  const now = Date.now();
+
+  // Keep only recently alive nodes
+  const alive = members.filter(
+    m => now - m.last_heartbeat <= HEARTBEAT_TTL
+  );
+
+  // Prune dead nodes from file
+  if (alive.length !== members.length) {
+    writeMembers(alive);
+    console.log("Pruned dead workers from membership file");
   }
+
+  return alive;
+}
+
+
+/**
+ * Marks a node as dead and removes it from the nodes.json
+ */
+export function markNodeAsDead(zmqAddress) {
+  const members = getMembers();
+
+  const filtered = members.filter(m => m.zmq !== zmqAddress);
+
+  fs.writeFileSync("/shared/nodes.json",
+    JSON.stringify(filtered, null, 2)
+  );
+
+  console.log("Removed dead node:", zmqAddress);
 }

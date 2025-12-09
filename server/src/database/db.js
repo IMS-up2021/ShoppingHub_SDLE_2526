@@ -3,6 +3,7 @@ import dotenv from "dotenv";
 dotenv.config();
 const { Pool } = pkg;
 
-export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || "postgres://postgres:password@postgres:5432/shoppingdb"
-});
+const dbUrl = process.env.DATABASE_URL;
+console.log("Storage node using DB:", dbUrl);
+
+export const pool = new Pool({ connectionString: dbUrl });

@@ -16,7 +16,7 @@
  */
 
 import zmq from "zeromq";
-
+import { markNodeAsDead } from "./membership_dynamic.js";
 /**
  * sendRpc(remoteAddress, msg, timeoutMs = 5000)
  * -----------------------------------------------------------------------------
@@ -87,6 +87,7 @@ export async function sendRpc(remoteAddress, msg, timeoutMs = 5000) {
   finally {
     try {
       await sock.disconnect(remoteAddress);
+      markNodeAsDead(zmqAddress);
     } catch (e) {
       // Safe to ignore
     }

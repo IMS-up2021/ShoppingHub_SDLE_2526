@@ -52,29 +52,27 @@ cd server
 # Shutdown any previous cluster
 docker compose down -v 2>/dev/null || true
 
+# Shutdown previous cluster
+echo "→ Shutting down previous cluster..."
+docker compose down -v 2>/dev/null || true
+
+echo "→ Removing old stale containers..."
+docker ps -aq --filter "name=server-server" | xargs -r docker rm -f
+docker ps -aq --filter "name=server-lb" | xargs -r docker rm -f
+
+echo "→ Removing old images..."
+docker images -q | grep server-server | xargs -r docker rmi -f
+docker images -q | grep server-lb | xargs -r docker rmi -f
+
+echo "→ Pruning dangling Docker resources..."
+docker system prune -af --volumes || true
+
+echo "→ Building images with NO CACHE..."
+WORKER_COUNT=$SERVERS docker compose build --no-cache --force-rm
+
 echo "→ Starting $SERVERS worker nodes..."
-WORKER_COUNT=$SERVERS docker compose up -d --build --scale server=$SERVERS
+WORKER_COUNT=$SERVERS docker compose up -d --force-recreate --scale server=$SERVERS
 
-#############################################
-# 4. Wait for PostgreSQL to accept connections
-#############################################
-echo "Waiting for PostgreSQL to accept connections..."
-
-until docker exec server-postgres-1 pg_isready -U postgres > /dev/null 2>&1; do
-    printf "."
-    sleep 1
-done
-
-echo ""
-echo "PostgreSQL socket is open. Checking SQL initialization..."
-
-until docker exec server-postgres-1 psql -U postgres -d shoppingdb -c "SELECT 1;" > /dev/null 2>&1; do
-    printf "."
-    sleep 1
-done
-
-echo ""
-echo "PostgreSQL is fully initialized!"
 
 #############################################
 # 5. Wait for workers & LB to initialize

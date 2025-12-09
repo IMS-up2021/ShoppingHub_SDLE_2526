@@ -6,3 +6,6 @@ server/.env
 test/chaos.log
 test/load_test.log
 test/node_modules/
+server/package-lock.json
+frontend/package-lock.json
+package-lock.json

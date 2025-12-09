@@ -1,11 +1,3 @@
-import os from "os";
-import Ring from "./ring.js";
-import { getMembers } from "./membership_dynamic.js";
-import { sendRpc } from "./zmq_comm.js";
-import { enqueueHint } from "./hinted_handoff.js";
-import dotenv from "dotenv";
-dotenv.config();
-
 /**
  * ------------------------------------------------------------
  * DYNAMO REPLICATION PARAMETERS
@@ -21,136 +13,174 @@ dotenv.config();
  *   R = 2  → 2 workers must return a row for a read.
  *
  */
-const WORKER_COUNT = Number(process.env.WORKER_COUNT || 1);
 
-export const N = WORKER_COUNT;
-export const W = Math.ceil(WORKER_COUNT / 2);
-export const R = Math.ceil(WORKER_COUNT / 2);
+import os from "os";
+import Ring from "./ring.js";
+import { getMembers } from "./membership_dynamic.js";
+import { sendRpc } from "./zmq_comm.js";
+import { enqueueHint } from "./hinted_handoff.js";
+import dotenv from "dotenv";
+dotenv.config();
 
-console.log("Dynamo params:", { WORKER_COUNT, N, R, W });
+/* ================================================================
+   DYNAMIC DYNAMO PARAMETERS (N, W, R)
+   ================================================================ */
 
 /**
- * ------------------------------------------------------------
- * VIRTUAL NODE COUNT (consistent hashing)
- * ------------------------------------------------------------
- * A higher number means smoother load distribution.
- * Dynamo normally uses 128 or 256 vnodes per physical node.
+ * computeParams()
+ * Reads the membership file and returns N/W/R computed from the
+ * number of unique active members.
  */
+function computeParams() {
+  const rawMembers = getMembers() || [];
+
+  // Make sure we only count unique node ids (defensive against duplicates)
+  const unique = new Map();
+  for (const m of rawMembers) {
+    if (!m || !m.id) continue;
+    if (!unique.has(m.id)) unique.set(m.id, m);
+  }
+  const members = Array.from(unique.values());
+  const count = members.length;
+
+  const N = Math.max(1, count);                 // replicate to all known nodes
+  const W = Math.max(1, Math.ceil(N / 2));     // majority write
+  const R = Math.max(1, Math.ceil(N / 2));     // majority read
+
+  return { N, W, R, count, members };
+}
+
+/**
+ * getDynamoParams()
+ * Public function that returns the dynamic params and logs them.
+ */
+export function getDynamoParams() {
+  const p = computeParams();
+  console.log("Dynamo params (dynamic):", { N: p.N, W: p.W, R: p.R, count: p.count });
+  return p;
+}
+
+/* ================================================================
+   CONSISTENT HASHING RING
+   ================================================================ */
+
 const vnodeCount = Number(process.env.VNODE_COUNT || 128);
 
 /**
- * ------------------------------------------------------------
- * CONSISTENT HASHING RING
- * ------------------------------------------------------------
- * The ring maps keys -> worker nodes consistently.
- * We rebuild it whenever cluster membership changes.
+ * buildRing(members?)
+ * Rebuild the ring from provided members or from membership file.
+ * Returns the constructed ring instance.
  */
-let ring = new Ring(vnodeCount);
+function buildRing(membersOverride = null) {
+  const ring = new Ring(vnodeCount);
 
-/**
- * buildRing()
- * Rebuilds the consistent hashing ring from live members.
- */
-function buildRing() {
-  ring = new Ring(vnodeCount);
+  const p = membersOverride ? { members: membersOverride } : computeParams();
+  const members = p.members || [];
 
-  // getMembers reads from /shared/nodes.json
-  const members = getMembers();
-
-  // Each worker registers: { id, zmq: "tcp://...", dbUrl }
   for (const m of members) {
-    ring.addNode(m.id, { zmq: m.zmq, dbUrl: m.dbUrl });
+    if (!m || !m.id || !m.zmq) continue;
+    // store zmq + dbUrl in meta
+    ring.addNode(m.id, { zmq: m.zmq, dbUrl: m.dbUrl || process.env.DATABASE_URL });
+  }
+
+  return ring;
+}
+
+/* ================================================================
+   UTIL: make safe RPC to a target; return { ok, resp, error }
+   Does NOT mutate membership file (no automatic removal here).
+   ================================================================ */
+async function trySendRpc(target, msg, timeoutMs = 5000) {
+  try {
+    const resp = await sendRpc(target.zmq, msg, timeoutMs);
+    return { ok: true, resp };
+  } catch (err) {
+    return { ok: false, error: String(err) };
   }
 }
-buildRing();
 
-/**
- * ============================================================
- * WRITE OPERATION — putRow(...)
- * ============================================================
- * This is Dynamo’s write path:
- * 1. Compute timestamp + writer metadata.
- * 2. Determine the N replica nodes via consistent hashing.
- * 3. sendRpc to each target node.
- * 4. Count how many succeed.
- * 5. If < W succeed, write fails and hinted-handoff queues are used.
- */
+/* ================================================================
+   PUT (WRITE)
+   ================================================================ */
+
 export async function putRow(table, pkName, pkValue, cols) {
   const ts = Date.now();
-
-  // Metadata used for conflict resolution
   const meta = { ts, writer: process.env.NODE_ID || os.hostname() };
-
   const msg = { type: "PUT_ROW", table, pkName, pkValue, cols, meta };
 
-  buildRing();
-  const targets = ring.getNodesForKey(`${table}:${pkValue}`, N);
+  // rebuild ring from current members
+  const p = computeParams();
+  const ring = buildRing(p.members);
 
-  // Send the write to all N replicas
-  const promises = targets.map(async t => {
-    try {
-      const resp = await sendRpc(t.zmq, msg);
+  // Use requested replication factor = number of known members (N)
+  const targets = ring.getNodesForKey(`${table}:${pkValue}`, p.N);
 
-      if (resp && resp.ok)
-        return { ok: true, target: t, resp };
+  if (!targets || targets.length === 0) {
+    return { ok: false, error: "no targets available" };
+  }
 
-      return { ok: false, target: t, error: resp && resp.error };
-    } catch (err) {
-      return { ok: false, target: t, error: String(err) };
+  // effective parameters from actual targets
+  const effectiveN = targets.length;
+  const effectiveW = Math.max(1, Math.ceil(effectiveN / 2));
+
+  // send write to all targets in parallel
+  const promises = targets.map(async (t) => {
+    const r = await trySendRpc(t, msg);
+    if (r.ok && r.resp && (r.resp.ok === true) && r.resp.applied !== false) {
+      return { ok: true, target: t };
+    } else {
+      // If resp exists but applied:false (e.g., stale or exists), we treat as not success for quorum
+      return { ok: false, target: t, error: r.error || (r.resp && r.resp.error) };
     }
   });
 
   const results = await Promise.all(promises);
   const successCount = results.filter(r => r.ok).length;
 
-  /**
-   * For any failed replica → use hinted-handoff
-   * to ensure consistency when the node comes back.
-   */
+  // enqueue hinted handoff for failures
   for (const r of results.filter(r => !r.ok)) {
+    // persist original msg so it can be replayed later
     const payload = { ...msg, _targetZmq: r.target.zmq };
-    enqueueHint(r.target.id, r.target.zmq, payload).catch(() => { });
+    enqueueHint(r.target.id, r.target.zmq, payload).catch((e) => {
+      // non-fatal
+      console.error("enqueueHint error:", e?.message || e);
+    });
   }
 
-  // Enforce W quorum
-  if (successCount >= W) return { ok: true };
+  if (successCount >= effectiveW) {
+    return { ok: true, successes: successCount, required: effectiveW };
+  }
+
   return {
     ok: false,
     error: "write quorum not achieved",
-    successes: successCount
+    successes: successCount,
+    required: effectiveW
   };
 }
 
-/**
- * ============================================================
- * READ OPERATION — getRow(...)
- * ============================================================
- * Dynamo read semantics:
- * 1. Query all N replicas.
- * 2. Pick the version with highest updated_at timestamp.
- * 3. Perform read-repair on outdated replicas.
- * 4. Return the best version.
- */
+/* ================================================================
+   GET (READ)
+   ================================================================ */
+
 export async function getRow(table, pkName, pkValue) {
-  buildRing();
+  // rebuild ring from current members
+  const p = computeParams();
+  const ring = buildRing(p.members);
 
-  const targets = ring.getNodesForKey(`${table}:${pkValue}`, N);
+  const targets = ring.getNodesForKey(`${table}:${pkValue}`, p.N);
+  if (!targets || targets.length === 0) return null;
 
-  const promises = targets.map(async t => {
+  const effectiveN = targets.length;
+  const effectiveR = Math.max(1, Math.ceil(effectiveN / 2));
+
+  // query all targets in parallel
+  const promises = targets.map(async (t) => {
     try {
-      const resp = await sendRpc(t.zmq, {
-        type: "GET_ROW",
-        table, pkName, pkValue
-      });
-
-      // Found row → good
+      const resp = await sendRpc(t.zmq, { type: "GET_ROW", table, pkName, pkValue });
       if (resp && resp.ok && resp.found) return { ok: true, target: t, row: resp.row };
-
-      // Not found → still a valid answer
       if (resp && resp.ok && !resp.found) return { ok: true, target: t, row: null };
-
       return { ok: false, target: t, error: resp && resp.error };
-
     } catch (err) {
       return { ok: false, target: t, error: String(err) };
     }
@@ -159,29 +189,20 @@ export async function getRow(table, pkName, pkValue) {
   const results = await Promise.all(promises);
   const successes = results.filter(r => r.ok);
 
-  // No replicas reachable → row is unavailable
-  if (successes.length === 0) return null;
+  // Not enough replicas responding to satisfy read quorum
+  if (successes.length < effectiveR) return null;
 
-  /**
-   * Find the newest version among all replicas
-   */
+  // pick newest row by updated_at
   let best = null;
-
   for (const s of successes) {
     if (!s.row) continue;
     const ts = Number(s.row.updated_at || 0);
-
-    if (!best || ts > Number(best.row.updated_at || 0))
-      best = s;
+    if (!best || ts > Number(best.row.updated_at || 0)) best = s;
   }
 
   if (!best) return null;
 
-  /**
-   * READ REPAIR:
-   * For replicas with older versions, send an update
-   * so they eventually converge.
-   */
+  // READ-REPAIR: send best copy to outdated replicas
   for (const s of successes) {
     const replicaTs = Number(s.row?.updated_at || 0);
     const bestTs = Number(best.row.updated_at || 0);
@@ -197,91 +218,77 @@ export async function getRow(table, pkName, pkValue) {
         _targetZmq: s.target.zmq
       };
 
-      sendRpc(s.target.zmq, payload)
-        .catch(() => enqueueHint(s.target.id, s.target.zmq, payload));
+      // fire-and-forget; on failure save hint
+      sendRpc(s.target.zmq, payload).catch(() =>
+        enqueueHint(s.target.id, s.target.zmq, payload)
+      );
     }
   }
 
   return best.row;
 }
 
-/**
- * ============================================================
- * QUERY TABLE (non-key-based scanning)
- * ============================================================
- * For /api/lists and other operations that query by fields
- * other than the primary key, we:
- * 1. Ask every replica node.
- * 2. Merge all rows.
- * 3. Deduplicate using newest timestamp.
- */
+/* ================================================================
+   QUERY (SCAN)
+   ================================================================ */
+
 export async function queryTable(table, where = {}) {
-  buildRing();
+  const p = computeParams();
+  const ring = buildRing(p.members);
 
-  const targets = ring.getNodesForKey(table, N);
+  const targets = ring.getNodesForKey(table, p.N);
+  if (!targets || targets.length === 0) return [];
 
-  const promises = targets.map(async t => {
+  const promises = targets.map(async (t) => {
     try {
       const resp = await sendRpc(t.zmq, { type: "QUERY", table, where });
-
-      if (resp && resp.ok)
-        return { ok: true, target: t, rows: resp.rows || [] };
-
-      return { ok: false, target: t, error: resp && resp.error };
-
+      if (resp && resp.ok) return resp.rows || [];
+      return [];
     } catch (err) {
-      return { ok: false, target: t, error: String(err) };
+      return [];
     }
   });
 
   const results = await Promise.all(promises);
+  const merged = results.flat();
 
-  // Flatten all returned rows from replicas
-  const successes = results.filter(r => r.ok).map(r => r.rows).flat();
-
-  // Deduplicate by id using latest timestamp
+  // dedupe by id, prefer newest updated_at
   const map = new Map();
-
-  for (const row of successes) {
-    const id = row.id;
-    const cur = map.get(id);
+  for (const row of merged) {
+    if (!row || !row.id) continue;
+    const cur = map.get(row.id);
     const ts = Number(row.updated_at || 0);
-
-    if (!cur || ts > Number(cur.updated_at || 0))
-      map.set(id, row);
+    if (!cur || ts > Number(cur.updated_at || 0)) map.set(row.id, row);
   }
 
   return Array.from(map.values());
 }
 
-/**
- * ============================================================
- * DELETE OPERATION — deleteRow(...)
- * ============================================================
- * Very similar to putRow:
- * 1. Send DELETE_ROW to all replicas.
- * 2. Count successes.
- * 3. Use hinted-handoff for failures.
- * 4. Enforce W quorum.
- */
+/* ================================================================
+   DELETE (WRITE)
+   ================================================================ */
+
 export async function deleteRow(table, pkName, pkValue) {
   const ts = Date.now();
   const meta = { ts, writer: process.env.NODE_ID || os.hostname() };
-
   const msg = { type: "DELETE_ROW", table, pkName, pkValue, meta };
 
-  buildRing();
-  const targets = ring.getNodesForKey(`${table}:${pkValue}`, N);
+  const p = computeParams();
+  const ring = buildRing(p.members);
 
-  const promises = targets.map(async t => {
+  const targets = ring.getNodesForKey(`${table}:${pkValue}`, p.N);
+  if (!targets || targets.length === 0) {
+    return { ok: false, error: "no targets available" };
+  }
+
+  const effectiveN = targets.length;
+  const effectiveW = Math.max(1, Math.ceil(effectiveN / 2));
+
+  const promises = targets.map(async (t) => {
     try {
       const resp = await sendRpc(t.zmq, msg);
-
-      if (resp && resp.ok)
-        return { ok: true, target: t, resp };
-
+      if (resp && resp.ok) return { ok: true, target: t };
       return { ok: false, target: t, error: resp && resp.error };
-
     } catch (err) {
       return { ok: false, target: t, error: String(err) };
     }
@@ -290,21 +297,21 @@ export async function deleteRow(table, pkName, pkValue) {
   const results = await Promise.all(promises);
   const successCount = results.filter(r => r.ok).length;
 
-  // Hinted handoff for failures
   for (const r of results.filter(r => !r.ok)) {
-    enqueueHint(
-      r.target.id,
-      r.target.zmq,
-      { ...msg, _targetZmq: r.target.zmq }
-    ).catch(() => { });
+    const payload = { ...msg, _targetZmq: r.target.zmq };
+    enqueueHint(r.target.id, r.target.zmq, payload).catch((e) => {
+      console.error("enqueueHint error:", e?.message || e);
+    });
   }
 
-  // Enforce write quorum
-  if (successCount >= W) return { ok: true };
+  if (successCount >= effectiveW) {
+    return { ok: true, successes: successCount, required: effectiveW };
+  }
 
   return {
     ok: false,
     error: "delete quorum not achieved",
-    successes: successCount
+    successes: successCount,
+    required: effectiveW
   };
 }
