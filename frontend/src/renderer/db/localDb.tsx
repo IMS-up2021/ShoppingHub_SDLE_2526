@@ -106,7 +106,7 @@ export function getLocalSharedLists(): any[] {
 
 export function getLocalItemsFromList(listId: string): any[] {
 	if (!db) throw new Error("Database not initialized.");
-	const stmt = db.prepare("SELECT * FROM items WHERE list_id = ? AND sync_status != 'deleted';");
+	const stmt = db.prepare("SELECT * FROM items WHERE list_id = ? AND deleted = 0;");
 	stmt.bind([listId]);
 	const items: any[] = [];
 	while (stmt.step()) items.push(stmt.getAsObject());
@@ -172,37 +172,84 @@ export async function upsertLocalList(list: any): Promise<void> {
 
 export async function upsertLocalItem(item: any): Promise<void> {
 	const database = await getLocalDb();
-	const checkStmt = database.prepare("SELECT id, updated_at FROM items WHERE id = ?");
+	const checkStmt = database.prepare("SELECT id, name, name_ts, target_count_ts, target_count, owned_p, owned_n, deleted FROM items WHERE id = ?");
 	checkStmt.bind([item.id]);
 	const exists = checkStmt.step();
 	const current = exists ? checkStmt.getAsObject() : null;
 	checkStmt.free();
 
-	const incomingUpdatedAt = item.updated_at ? Date.parse(item.updated_at) : NaN;
-	const currentUpdatedAt = current?.updated_at ? Date.parse(current.updated_at as any) : NaN;
+	// LWW for name
+	const incomingNameTs = item.name_ts ?? 0;
+	const currentNameTs = current?.name_ts ?? 0;
+
+	const mergedName = incomingNameTs >= currentNameTs ? item.name : current.name;
+	const mergedNameTs = Math.max(incomingNameTs, currentNameTs);
+
+	// LWW for target_count
+	const incomingTargetTs = item.target_count_ts ?? 0;
+	const currentTargetTs = current?.target_count_ts ?? 0;
+
+	const mergedTargetCount = incomingTargetTs >= currentTargetTs ? item.target_count ?? 1 : current.target_count;
+	const mergedTargetTs = Math.max(incomingTargetTs, currentTargetTs);
+
+	// LWW for deleted
+	const incomingDeleted = item.deleted ?? 0;
+	const currentDeleted = current?.deleted ?? 0;
+	const mergedDeleted = Math.max(incomingDeleted, currentDeleted);
+
+
+	// PN-counter merge for owned_count
+	const mergedOwnedP = mergePN(current?.owned_p ?? '{}', item.owned_p ?? '{}');
+	const mergedOwnedN = mergePN(current?.owned_n ?? '{}', item.owned_n ?? '{}');
+
 
 	if (exists) {
-		const shouldUpdate = isNaN(incomingUpdatedAt) || isNaN(currentUpdatedAt)
-			? true
-			: incomingUpdatedAt >= currentUpdatedAt;
-
-		if (shouldUpdate) {
-			const updateStmt = database.prepare(
-				"UPDATE items SET list_id = ?, name = ?, target_count = ?, owned_count = ?, sync_status = 'synced', updated_at = ? WHERE id = ?"
-			);
-			updateStmt.bind([item.list_id, item.name, item.target_count ?? 1, item.owned_count ?? 0, item.updated_at ?? Date.now(), item.id]);
-			updateStmt.step();
-			updateStmt.free();
-		}
+		const updateStmt = database.prepare('UPDATE items SET list_id = ?, name = ?, name_ts = ?, target_count = ?, target_count_ts = ?, owned_p = ?, owned_n = ?, deleted = ? WHERE id = ?');
+		updateStmt.bind([
+			item.list_id,
+			mergedName,
+			mergedNameTs,
+			mergedTargetCount,
+			mergedTargetTs,
+			mergedOwnedP,
+			mergedOwnedN,
+			mergedDeleted,
+			item.id
+		]);
+		updateStmt.step();
+		updateStmt.free();
 	} else {
-		const insertStmt = database.prepare(
-			"INSERT INTO items (id, list_id, name, target_count, owned_count, sync_status, updated_at) VALUES (?, ?, ?, ?, ?, 'synced', ?)"
-		);
-		insertStmt.bind([item.id, item.list_id, item.name, item.target_count ?? 1, item.owned_count ?? 0, item.updated_at ?? Date.now()]);
+		const insertStmt = database.prepare('INSERT INTO items (id, list_id, name, name_ts, target_count, target_count_ts, owned_p, owned_n, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+		insertStmt.bind([
+			item.id,
+			item.list_id,
+			item.name,
+			item.name_ts ?? 0,
+			item.target_count ?? 1,
+			item.target_count_ts ?? 0,
+			JSON.stringify(item.owned_p ?? {}),
+			JSON.stringify(item.owned_n ?? {}),
+			item.deleted ?? 0
+		]);
 		insertStmt.step();
 		insertStmt.free();
 	}
 	persistLocalDb();
+}
+
+function mergePN(localJSON: string, incomingJSON: string): string {
+
+	const local = typeof localJSON === 'string' ? JSON.parse(localJSON || '{}') : (localJSON || {});
+	const incoming = typeof incomingJSON === 'string' ? JSON.parse(incomingJSON || '{}') : (incomingJSON || {});
+	const merged: Record<string, number> = {};
+
+	const keys = new Set([...Object.keys(local), ...Object.keys(incoming)]);
+
+	keys.forEach((key) => {
+		merged[key] = Math.max(local[key] ?? 0, incoming[key] ?? 0);
+	});
+
+	return JSON.stringify(merged);
 }
 
 export async function upsertLocalListUser(entry: { list_id: string; user_id: string }): Promise<void> {
@@ -243,11 +290,15 @@ export async function createLocalList(name: string): Promise<string> {
 export async function createLocalItem(listId: string, name: string, ownedCount: number, targetCount: number): Promise<string> {
 	const database = await getLocalDb();
 	const id = crypto.randomUUID();
+	const userId = localStorage.getItem('user_id')
+	const user_p = { [userId]: ownedCount };
+	const user_n = { [userId]: 0 };
 	const now = Date.now();
+
 	const insertStmt = database.prepare(
-		"INSERT INTO items (id, list_id, name, target_count, owned_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)"
+		"INSERT INTO items (id, list_id, name, name_ts, target_count, target_count_ts, owned_p, owned_n, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 	);
-	insertStmt.bind([id, listId, name, targetCount, ownedCount, now]);
+	insertStmt.bind([id, listId, name, now, targetCount, now, JSON.stringify(user_p), JSON.stringify(user_n), 0]);
 	insertStmt.step();
 	insertStmt.free();
 	persistLocalDb();
@@ -288,7 +339,7 @@ export async function markDeletedLocalItem(itemId: string): Promise<void> {
 	const database = await getLocalDb();
 	const now = Date.now();
 	const stmt = database.prepare(
-		"UPDATE items SET sync_status = 'deleted', updated_at = ? WHERE id = ?"
+		"UPDATE items SET deleted = ? WHERE id = ?"
 	);
 	stmt.bind([now, itemId]);
 	stmt.step();
@@ -308,24 +359,25 @@ export async function updateLocalList(listId: string, name: string): Promise<voi
 	persistLocalDb();
 }
 
-export async function updateLocalItem(itemId: string, name: string, ownedCount: number, targetCount: number): Promise<void> {
+export async function updateLocalItem(itemId: string, name: string, nameTs: number, targetCount: number, targetCountTs: number, owned_p: Record<string, number>, owned_n: Record<string, number>): Promise<void> {
 	const database = await getLocalDb();
 	const now = Date.now();
 	
-	// Get current sync_status to preserve 'created' priority
-	const checkStmt = database.prepare("SELECT sync_status FROM items WHERE id = ?");
-	checkStmt.bind([itemId]);
-	const exists = checkStmt.step();
-	const current = exists ? checkStmt.getAsObject() : null;
-	checkStmt.free();
-	
-	const currentStatus = current?.sync_status as string || 'pending';
-	const newStatus = currentStatus === 'created' ? 'created' : 'pending';
-	
 	const stmt = database.prepare(
-		"UPDATE items SET name = ?, owned_count = ?, target_count = ?, sync_status = ?, updated_at = ? WHERE id = ?"
+		"UPDATE items SET name = ?, name_ts = ?, target_count = ?, target_count_ts = ?, owned_p = ?, owned_n = ? WHERE id = ?"
 	);
-	stmt.bind([name, ownedCount, targetCount, newStatus, now, itemId]);
+	stmt.bind([name, nameTs, targetCount, targetCountTs, JSON.stringify(owned_p), JSON.stringify(owned_n), itemId]);
+	stmt.step();
+	stmt.free();
+	persistLocalDb();
+}
+
+export async function updateLocalItemOwned(itemId: string, ownedP: Record<string, number>, ownedN: Record<string, number>): Promise<void> {
+	const database = await getLocalDb();
+	const stmt = database.prepare(
+		"UPDATE items SET owned_p = ?, owned_n = ? WHERE id = ?"
+	);
+	stmt.bind([JSON.stringify(ownedP), JSON.stringify(ownedN), itemId]);
 	stmt.step();
 	stmt.free();
 	persistLocalDb();

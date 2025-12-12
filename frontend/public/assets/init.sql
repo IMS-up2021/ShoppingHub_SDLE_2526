@@ -29,14 +29,25 @@ CREATE TABLE list_users (
 );
 
 CREATE TABLE items (
-    id TEXT PRIMARY KEY, -- UUID for offline-safe uniqueness across devices
-    list_id TEXT,
+    id TEXT PRIMARY KEY, 
+    list_id TEXT NOT NULL,
+
+    -- LWW for name
     name TEXT NOT NULL,
+    name_ts INTEGER DEFAULT 0,
+
+    -- LWW for target_count
     target_count INTEGER DEFAULT 1,
-    owned_count INTEGER DEFAULT 0,
-    acquired INTEGER GENERATED ALWAYS AS (owned_count >= target_count) STORED,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at INTEGER, -- Store as milliseconds since epoch to match server BIGINT
-    sync_status TEXT DEFAULT 'created', -- Tracks sync state with server: 'created', 'pending', 'synced', 'deleted', 'conflict'
+    target_count_ts INTEGER DEFAULT 0,
+
+    -- PN-counter for owned_count
+    owned_p TEXT DEFAULT '{}',
+    owned_n TEXT DEFAULT '{}',
+    
+    -- Tombstone
+    deleted INTEGER DEFAULT 0,
+
+    updated_at INTEGER DEFAULT 0,
+    
     FOREIGN KEY (list_id) REFERENCES shopping_lists(id) ON DELETE CASCADE
 );

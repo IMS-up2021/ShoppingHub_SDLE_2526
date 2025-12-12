@@ -40,11 +40,22 @@ CREATE TABLE list_users (
 CREATE TABLE items (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     list_id UUID REFERENCES shopping_lists(id) ON DELETE CASCADE,
+
+    -- LWW for name
     name VARCHAR(100) NOT NULL,
+    name_ts BIGINT,
+
+    -- LWW for target_count
     target_count INT DEFAULT 1,
-    owned_count INT DEFAULT 0,
-    acquired BOOLEAN GENERATED ALWAYS AS (owned_count >= target_count) STORED,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    target_count_ts BIGINT,
+
+    -- PN-counter for owned_count
+    owned_p JSONB DEFAULT '{}'::JSONB,
+    owned_n JSONB DEFAULT '{}'::JSONB,
+
+    -- Tombstone
+    deleted BIGINT DEFAULT 0,
+
     updated_at BIGINT
 );
 
