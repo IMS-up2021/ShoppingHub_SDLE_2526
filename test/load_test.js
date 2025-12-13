@@ -32,7 +32,8 @@ function randomQuantity() {
     return rand(1, 10);
 }
 
-// AXIOS instance
+// ===================== AXIOS =====================
+
 const http = axios.create({
     baseURL: BASE_URL,
     timeout: 8000,
@@ -40,169 +41,137 @@ const http = axios.create({
 });
 
 // ===================== START BARRIER =====================
-// All users wait for this Promise to resolve, then start at once.
 
 let startSignalResolve;
-const startSignal = new Promise(res => startSignalResolve = res);
+const startSignal = new Promise(res => (startSignalResolve = res));
 
-// ===================== API CALLS =====================
+// ===================== AUTH =====================
 
 async function registerUser(username, email, password) {
-    try {
-        const res = await http.post("/api/register", {
-            username,
-            email,
-            password
-        });
-
-        if (res.status === 200 && res.data.token) {
-            log(`REGISTER OK ${email}`);
-            return res.data.token;
-        }
-        log(`REGISTER FAILED ${email}`);
-        return null;
-    } catch (err) {
-        log(`REGISTER ERROR ${email}: ${err.message}`);
-        return null;
+    const res = await http.post("/api/register", { username, email, password });
+    if (res.status === 200 && res.data.token) {
+        log(`REGISTER OK ${email}`);
+        return res.data.token;
     }
+    return null;
 }
 
 async function loginUser(email, password) {
-    try {
-        const res = await http.post("/api/login", { email, password });
-        if (res.status === 200 && res.data.token) {
-            log(`LOGIN OK ${email}`);
-            return res.data.token;
-        }
-        log(`LOGIN FAILED ${email}`);
-        return null;
-    } catch (err) {
-        log(`LOGIN ERROR ${email}: ${err.message}`);
-        return null;
+    const res = await http.post("/api/login", { email, password });
+    if (res.status === 200 && res.data.token) {
+        log(`LOGIN OK ${email}`);
+        return res.data.token;
     }
+    return null;
 }
 
 async function getMe(token) {
-    try {
-        const res = await http.get("/api/me", {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        if (res.status === 200 && res.data.id) return res.data;
-        log(`GET /me failed`);
-        return null;
-    } catch (err) {
-        log(`GET /me error: ${err.message}`);
-        return null;
-    }
+    const res = await http.get("/api/me", {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    return res.status === 200 ? res.data : null;
 }
 
-async function createList(token, ownerId) {
-    try {
-        const res = await http.post("/api/lists", {
-            name: "List " + rand(1, 9999),
-            owner_id: ownerId
-        }, {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        if (res.status === 200 && res.data.id) {
-            log(`CREATE LIST OK id=${res.data.id}`);
-            return res.data.id;
-        }
-        return null;
-    } catch (err) {
-        log(`CREATE LIST ERROR: ${err.message}`);
-        return null;
-    }
+// ===================== LISTS =====================
+
+async function createList(token) {
+    const res = await http.post(
+        "/api/lists",
+        { name: `List ${rand(1, 9999)}` },
+        { headers: { Authorization: `Bearer ${token}` } }
+    );
+    return res.status === 200 ? res.data.id : null;
 }
 
 async function getLists(token, ownerId) {
-    try {
-        const res = await http.get(`/api/lists?owner_id=${ownerId}`, {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        if (res.status === 200 && Array.isArray(res.data)) return res.data;
-        return [];
-    } catch (err) {
-        log(`GET LISTS ERROR: ${err.message}`);
-        return [];
-    }
+    const res = await http.get(`/api/lists?owner_id=${ownerId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    return res.status === 200 ? res.data : [];
 }
 
+async function getSharedLists(token) {
+    const res = await http.get("/api/lists/shared", {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    return res.status === 200 ? res.data : [];
+}
+
+async function joinSharedList(token, listId) {
+    const res = await http.post(
+        `/api/shared/${listId}`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+    );
+    return res.status === 200;
+}
+
+async function leaveSharedList(token, listId, userId) {
+    const res = await http.delete(
+        `/api/shared/${listId}/users/${userId}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+    );
+    return res.status === 200;
+}
+
+async function getListUsers(token, listId) {
+    const res = await http.get(`/api/shared/${listId}/users`, {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    return res.status === 200 ? res.data : [];
+}
+
+// ===================== ITEMS =====================
+
 async function getListItems(token, listId) {
-    try {
-        const res = await http.get(`/api/lists/${listId}/items`, {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        if (res.status === 200 && Array.isArray(res.data)) return res.data;
-        return [];
-    } catch (err) {
-        log(`GET ITEMS ERROR: ${err.message}`);
-        return [];
-    }
+    const res = await http.get(`/api/lists/${listId}/items`, {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    return res.status === 200 ? res.data : [];
 }
 
 async function createItem(token, listId) {
-    try {
-        const res = await http.post("/api/items", {
+    const res = await http.post(
+        "/api/items",
+        {
             list_id: listId,
             name: randomName(),
             target_count: randomQuantity()
-        }, {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        if (res.status === 200 && res.data.id) {
-            log(`CREATE ITEM OK id=${res.data.id}`);
-            return res.data.id;
-        }
-        return null;
-    } catch (err) {
-        log(`CREATE ITEM ERROR: ${err.message}`);
-        return null;
-    }
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+    );
+    return res.status === 200 ? res.data.id : null;
 }
 
 async function updateItem(token, itemId) {
-    try {
-        await http.put(`/api/items/${itemId}`, {
+    await http.put(
+        `/api/items/${itemId}`,
+        {
             name: randomName(),
             target_count: randomQuantity()
-        }, {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        log(`UPDATE ITEM OK id=${itemId}`);
-    } catch (err) {
-        log(`UPDATE ITEM ERROR: ${err.message}`);
-    }
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+    );
+}
+
+async function patchOwned(token, itemId, userId) {
+    const delta = rand(1, 3);
+    await http.patch(
+        `/api/items/${itemId}/owned`,
+        { owned_p: { [userId]: delta } },
+        { headers: { Authorization: `Bearer ${token}` } }
+    );
 }
 
 async function deleteItem(token, itemId) {
-    try {
-        await http.delete(`/api/items/${itemId}`, {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        log(`DELETE ITEM OK id=${itemId}`);
-    } catch (err) {
-        log(`DELETE ITEM ERROR: ${err.message}`);
-    }
+    await http.delete(`/api/items/${itemId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+    });
 }
 
-async function patchOwned(token, itemId) {
-    try {
-        await http.patch(`/api/items/${itemId}/owned`, {
-            owned_count: rand(0, 5)
-        }, {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        log(`PATCH OWNED OK id=${itemId}`);
-    } catch (err) {
-        log(`PATCH OWNED ERROR: ${err.message}`);
-    }
-}
-
-// ===================== USER SIMULATION =====================
+// ===================== USER SIM =====================
 
 async function simulateUser(userIndex) {
-    // ----------- REGISTER UNIQUE USER -----------
     const email = `user_${String(userIndex).padStart(4, "0")}@example.com`;
     const username = `user_${userIndex}`;
     const password = "password123";
@@ -215,71 +184,66 @@ async function simulateUser(userIndex) {
     if (!me) return;
     const userId = me.id;
 
-    const lists = [];
+    const ownedLists = [];
+    const sharedLists = [];
 
-    // 🔥 WAIT HERE UNTIL ALL USERS ARE READY
     await startSignal;
+    log(`USER ${userIndex} STARTED`);
 
-    log(`USER ${userIndex} started simultaneously!`);
-
-    // ----------- MAIN LOOP -----------
     while (true) {
         const dice = rand(1, 100);
 
         try {
             if (dice <= 15) {
-                const listId = await createList(token, userId);
-                if (listId) lists.push({ id: listId, items: [] });
+                const id = await createList(token);
+                if (id) ownedLists.push({ id, items: [] });
 
-            } else if (dice <= 40) {
-                if (lists.length > 0) {
-                    const list = lists[rand(0, lists.length - 1)];
-                    const itemId = await createItem(token, list.id);
-                    if (itemId) list.items.push(itemId);
-                }
+            } else if (dice <= 35 && ownedLists.length) {
+                const l = ownedLists[rand(0, ownedLists.length - 1)];
+                const itemId = await createItem(token, l.id);
+                if (itemId) l.items.push(itemId);
 
-            } else if (dice <= 60) {
-                if (lists.length > 0) {
-                    const list = lists[rand(0, lists.length - 1)];
-                    if (list.items.length > 0) {
-                        const itemId = list.items[rand(0, list.items.length - 1)];
-                        await updateItem(token, itemId);
-                    }
-                }
+            } else if (dice <= 50 && ownedLists.length) {
+                const l = ownedLists[rand(0, ownedLists.length - 1)];
+                if (l.items.length)
+                    await updateItem(token, l.items[rand(0, l.items.length - 1)]);
 
-            } else if (dice <= 70) {
-                if (lists.length > 0) {
-                    const list = lists[rand(0, lists.length - 1)];
-                    if (list.items.length > 0) {
-                        await patchOwned(token, list.items[rand(0, list.items.length - 1)]);
-                    }
+            } else if (dice <= 60 && ownedLists.length) {
+                const l = ownedLists[rand(0, ownedLists.length - 1)];
+                if (l.items.length)
+                    await patchOwned(token, l.items[rand(0, l.items.length - 1)], userId);
+
+            } else if (dice <= 70 && ownedLists.length) {
+                const l = ownedLists[rand(0, ownedLists.length - 1)];
+                if (l.items.length) {
+                    const i = l.items.splice(rand(0, l.items.length - 1), 1)[0];
+                    await deleteItem(token, i);
                 }
 
             } else if (dice <= 80) {
-                if (lists.length > 0) {
-                    const list = lists[rand(0, lists.length - 1)];
-                    if (list.items.length > 0) {
-                        const idx = rand(0, list.items.length - 1);
-                        const itemId = list.items.splice(idx, 1)[0];
-                        await deleteItem(token, itemId);
-                    }
+                const lists = await getSharedLists(token);
+                if (lists.length) {
+                    const l = lists[rand(0, lists.length - 1)];
+                    if (await joinSharedList(token, l.id))
+                        sharedLists.push({ id: l.id, items: [] });
                 }
 
-            } else if (dice <= 90) {
-                if (lists.length > 0) {
-                    const list = lists[rand(0, lists.length - 1)];
-                    const items = await getListItems(token, list.id);
-                    list.items = items.map(i => i.id);
-                }
+            } else if (dice <= 90 && sharedLists.length) {
+                const l = sharedLists[rand(0, sharedLists.length - 1)];
+                const itemId = await createItem(token, l.id);
+                if (itemId) l.items.push(itemId);
 
-            } else {
-                // LOGIN AGAIN
-                log(`USER ${userIndex} LOGIN AGAIN`);
-                token = await loginUser(email, password);
+            } else if (dice <= 95 && sharedLists.length) {
+                const l = sharedLists[rand(0, sharedLists.length - 1)];
+                await getListUsers(token, l.id);
+
+            } else if (sharedLists.length) {
+                const l = sharedLists.splice(rand(0, sharedLists.length - 1), 1)[0];
+                await leaveSharedList(token, l.id, userId);
             }
 
-        } catch (err) {
-            log(`USER ${userIndex} ERROR: ${err.message}`);
+        } catch (e) {
+            log(`USER ${userIndex} ERROR ${e.message}`);
         }
 
         await new Promise(r => setTimeout(r, REQUEST_INTERVAL));
@@ -289,18 +253,15 @@ async function simulateUser(userIndex) {
 // ===================== MAIN =====================
 
 async function main() {
-    log(`=== PREPARING USERS... (${CONCURRENT_USERS}) ===`);
+    log(`=== PREPARING ${CONCURRENT_USERS} USERS ===`);
 
-    // Start user preparations (registration)
-    const allUsersReady = [];
     for (let i = 0; i < CONCURRENT_USERS; i++) {
-        allUsersReady.push(simulateUser(i));
+        simulateUser(i);
     }
 
-    // Short delay so users can register/login
     setTimeout(() => {
-        log("=== ALL USERS BEGIN NOW ===");
-        startSignalResolve();  // RELEASE ALL USERS AT THE SAME TIME
+        log("=== ALL USERS START ===");
+        startSignalResolve();
     }, 3000);
 }
 

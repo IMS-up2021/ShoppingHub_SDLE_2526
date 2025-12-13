@@ -78,7 +78,7 @@ WORKER_COUNT=$SERVERS docker compose up -d --force-recreate --scale server=$SERV
 # 5. Wait for workers & LB to initialize
 #############################################
 echo "Waiting for workers & LB to initialize..."
-sleep 4
+sleep 10
 
 cd ..
 

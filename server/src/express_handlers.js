@@ -1,4 +1,4 @@
-import bcrypt from "bcrypt";
+import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { putRow, getRow, queryTable, deleteRow } from "./coordinator.js";
 import { v4 as uuidv4 } from "uuid";
@@ -224,19 +224,32 @@ export async function dispatchRequest(reqObj) {
      *  CREATE ITEM  (POST /api/items) Unused
      * ========================================================== */
     if (method === "POST" && url === "/api/items") {
+      if (!reqObj.user)
+        return { status: 401, body: { error: "unauthorized" } };
+
       const { list_id, name, target_count } = body || {};
 
+      if (!list_id || !name)
+        return { status: 400, body: { error: "Missing fields" } };
+
       const id = uuidv4();
+      const now = Date.now();
+
       const cols = {
         id,
         list_id,
         name,
+        name_ts: now,
         target_count: target_count || 1,
-        owned_count: 0,
-        created_at: new Date().toISOString()
+        target_count_ts: now,
+        owned_p: {},
+        owned_n: {},
+        deleted: 0,
+        updated_at: now
       };
 
       const wr = await putRow("items", "id", id, cols);
+
       if (!wr.ok)
         return { status: 500, body: { error: "create item failed" } };
 
@@ -329,7 +342,7 @@ export async function dispatchRequest(reqObj) {
         target_count: target_count || 1,
         target_count_ts: target_count_ts || Date.now(),
         owned_p: json_owned_p,
-        owned_n: json_owned_n,  
+        owned_n: json_owned_n,
         deleted: deleted || 0
       };
       console.log("Upsert item cols:", cols);
@@ -366,7 +379,7 @@ export async function dispatchRequest(reqObj) {
         return { status: 401, body: { error: "unauthorized" } };
 
       const rows = await queryTable("list_users", { user_id: reqObj.user.id });
-      
+
       if (!rows || rows.length === 0)
         return { status: 200, body: [] };
 
@@ -503,3 +516,4 @@ export async function dispatchRequest(reqObj) {
     return { status: 500, body: { error: "internal error" } };
   }
 }
+

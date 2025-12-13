@@ -25,7 +25,12 @@ dotenv.config();
 export async function startWorker(
   lbBackendAddr = process.env.LB_BACKEND_ADDR || "tcp://lb:7000"
 ) {
-  const worker = new zmq.Dealer();
+  const hostname = os.hostname();
+
+  // Stable identity for ROUTER <-> DEALER
+  const worker = new zmq.Dealer({
+    routingId: Buffer.from(hostname)
+  });
 
   await worker.connect(lbBackendAddr);
   console.log("Worker connected to LB backend at", lbBackendAddr);
@@ -42,7 +47,6 @@ export async function startWorker(
   /**
    * Register in membership ring
    */
-  const hostname = os.hostname();
   const rpcPort = process.env.RPC_PORT || 6000;
   const rpcAddr = `tcp://${hostname}:${rpcPort}`;
   const dbUrl = process.env.DATABASE_URL;
@@ -56,7 +60,7 @@ export async function startWorker(
   }
 
   /**
-   * Main dealer loop
+   * Main DEALER loop
    */
   for await (const frames of worker) {
     try {
@@ -66,22 +70,20 @@ export async function startWorker(
       let req;
       try {
         req = JSON.parse(text);
-      } catch (e) {
-        console.error("Invalid JSON from LB:", text);
-        await worker.send(
-          JSON.stringify({
-            id: Date.now().toString(36),
-            status: 400,
-            body: { error: "invalid json" }
-          })
-        );
+      } catch {
+        await worker.send(JSON.stringify({
+          id: Date.now().toString(36),
+          status: 400,
+          body: { error: "invalid json" }
+        }));
         continue;
       }
 
-      if (typeof req.body === "string") {
+      // Defensive body parsing only if needed
+      if (typeof req.body === "string" && req.body.trim().startsWith("{")) {
         try {
           req.body = JSON.parse(req.body);
-        } catch { }
+        } catch { /* ignore */ }
       }
 
       let resp;
@@ -103,18 +105,13 @@ export async function startWorker(
       await worker.send(JSON.stringify(resp));
     } catch (err) {
       console.error("Worker loop fatal error:", err);
-
       try {
-        await worker.send(
-          JSON.stringify({
-            id: Date.now().toString(36),
-            status: 500,
-            body: { error: "worker error" }
-          })
-        );
-      } catch (err2) {
-        console.error("Failed sending fallback response:", err2);
-      }
+        await worker.send(JSON.stringify({
+          id: Date.now().toString(36),
+          status: 500,
+          body: { error: "worker error" }
+        }));
+      } catch { }
     }
   }
 }
