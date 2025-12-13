@@ -79,8 +79,15 @@ const Dashboard: React.FC = () => {
   const [editItemOpen, setEditItemOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editItemName, setEditItemName] = useState("");
+  const [ogItemName, setOgItemName] = useState("");
   const [editItemOwned, setEditItemOwned] = useState(0);
+  const [editItemP, setEditItemP] = useState("{}");
+  const [editItemN, setEditItemN] = useState("{}");
+  const [editItemUserP, setEditItemUserP] = useState(0);
+  const [editItemUserN, setEditItemUserN] = useState(0);
+  const [editItemOgOwned, setEditItemOgOwned] = useState(0);
   const [editItemTarget, setEditItemTarget] = useState(1);
+  const [ogItemTarget, setOgItemTarget] = useState(1);
 
   const [toast, setToast] = useState<{ open: boolean; message: string; severity: "success" | "error" | "warning" | "info" }>({
     open: false,
@@ -147,6 +154,7 @@ const Dashboard: React.FC = () => {
 
       let serverData = await getServerUserData();
       let localData = await getLocalUserData();
+      
 
       // Build maps for quick lookup
       const serverListsMap = new Map<string, any>(serverData!.allLists.map((l: any) => [l.id, l]));
@@ -212,6 +220,8 @@ const Dashboard: React.FC = () => {
         await upsertLocalListUser({ list_id: shared.id, user_id: serverData!.userId });
       }
 
+
+
       // Items: apply merge with special rule when missing on server
       const itemIds = new Set<string>([...localItemsMap.keys(), ...serverItemsMap.keys()]);
       for (const id of itemIds) {
@@ -219,55 +229,87 @@ const Dashboard: React.FC = () => {
         const serverItem = serverItemsMap.get(id);
 
         if (localItem && !serverItem) {
-          if ((localItem.sync_status ?? '').toLowerCase() === 'created') {
-            await upsertServerItem(localItem);
-            await upsertLocalItem(localItem); // mark as synced
-          } else {
-            await deleteLocalItem(id);
-          }
+
+          await upsertServerItem(localItem);
           continue;
         }
+
 
         if (!localItem && serverItem) {
+
           await upsertLocalItem(serverItem);
+          console.log("No errors")
+
           continue;
         }
 
+
+
         if (localItem && serverItem) {
-          // last-write-wins
-          // Handle timestamps: could be number, string number, or ISO string
-          const parseTimestamp = (ts: any) => {
-            if (!ts && ts !== 0) return -1;
-            if (typeof ts === 'number') return ts;
-            const num = Number(ts);
-            if (!isNaN(num)) return num;
-            const parsed = Date.parse(ts);
-            return parsed;
-          };
           
-          const ua = parseTimestamp(localItem.updated_at);
-          const ub = parseTimestamp(serverItem.updated_at);
-          const isLocalNewer = ua > ub;
+          // LWW for name 
+          const localNameTs = localItem.name_ts ? Number(localItem.name_ts) : 0;
+          const serverNameTs = serverItem.name_ts ? Number(serverItem.name_ts) : 0;
+
+          const mergedName = localNameTs >= serverNameTs ? localItem.name : serverItem.name;
+          const mergedNameTs = Math.max(localNameTs, serverNameTs);
+
+          // LWW for target_count
+          const localTargetTs = localItem.target_count_ts ? Number(localItem.target_count_ts) : 0;
+          const serverTargetTs = serverItem.target_count_ts ? Number(serverItem.target_count_ts) : 0;
+
+          const mergedTarget = localTargetTs >= serverTargetTs ? localItem.target_count : serverItem.target_count;
+          const mergedTargetTs = Math.max(localTargetTs, serverTargetTs);
+
+          // LWW for deletion
+          const deteledLocal = Number(localItem.deleted || 0);
+          const deteledServer = Number(serverItem.deleted || 0);
+
+          const mergedDeleted = Math.max(deteledLocal, deteledServer);
 
 
-          // Special case: if local is newer AND marked as deleted, delete on both
-          if (isLocalNewer) {
-            const status = String(localItem.sync_status || '').toLowerCase();
-            if (status === 'deleted') {
-              await deleteLocalItem(id);
-              try {
-                await deleteItem(id);
-              } catch (_) {
-                // ignore if already deleted on server
-              }
-              continue;
+
+          // Merge owned_p and owned_n by taking max per user
+          const localOwnedP = typeof localItem.owned_p === "string" ? JSON.parse(localItem.owned_p) : localItem.owned_p || {};
+          const serverOwnedP = typeof serverItem.owned_p === "string" ? JSON.parse(serverItem.owned_p) : serverItem.owned_p || {};
+
+
+          const mergedOwnedP: Record<string, number> = { ...serverOwnedP };
+
+          for (const [userId, count] of Object.entries(localOwnedP)) {
+            if (!mergedOwnedP[userId] || count > mergedOwnedP[userId]) {
+              mergedOwnedP[userId] = count;
+            }
+
+          }
+          
+          const localOwnedN = typeof localItem.owned_n === "string" ? JSON.parse(localItem.owned_n) : localItem.owned_n || {};
+          const serverOwnedN = typeof serverItem.owned_n === "string" ? JSON.parse(serverItem.owned_n) : serverItem.owned_n || {};
+
+          const mergedOwnedN: Record<string, number> = { ...serverOwnedN };
+          for (const [userId, count] of Object.entries(localOwnedN)) {
+            if (!mergedOwnedN[userId] || count > mergedOwnedN[userId]) {
+              mergedOwnedN[userId] = count;
             }
           }
 
-          // Otherwise: last-write-wins (sync newer to both)
-          const newer = isLocalNewer ? localItem : serverItem;
-          await upsertLocalItem(newer);
+          const newer = {
+            id: localItem.id,
+            list_id: localItem.list_id,
+            name: mergedName,
+            name_ts: mergedNameTs,
+            target_count: mergedTarget,
+            target_count_ts: mergedTargetTs,
+            owned_p: mergedOwnedP,
+            owned_n: mergedOwnedN,
+            deleted: mergedDeleted
+          };
+
+
+
           await upsertServerItem(newer);
+          await upsertLocalItem(newer);
+
         }
       }
 
@@ -318,7 +360,32 @@ const Dashboard: React.FC = () => {
     try {
       await getLocalDb();
       const localItems = getLocalItemsFromList(listId);
-      setItems(localItems);
+
+      const normalized = localItems.map((it: any) => {
+        // owned_p / owned_n may be stored as JSON strings in the local DB
+        let owned_p: Record<string, number> = {};
+        let owned_n: Record<string, number> = {};
+        try {
+          if (typeof it.owned_p === 'string') owned_p = JSON.parse(it.owned_p || '{}');
+          else owned_p = it.owned_p || {};
+        } catch (_) { owned_p = {}; }
+        try {
+          if (typeof it.owned_n === 'string') owned_n = JSON.parse(it.owned_n || '{}');
+          else owned_n = it.owned_n || {};
+        } catch (_) { owned_n = {}; }
+
+        const total_p = Object.values(owned_p).map(v => Number(v) || 0).reduce((a, b) => a + b, 0);
+        const total_n = Object.values(owned_n).map(v => Number(v) || 0).reduce((a, b) => a + b, 0);
+
+        return {
+          ...it,
+          owned_p,
+          owned_n,
+          owned_count: total_p - total_n
+        };
+      });
+
+      setItems(normalized);
     } catch (localErr) {
       console.error("Error loading items from local DB:", localErr);
       showToast("Erro ao carregar itens locais.", "error");
@@ -373,6 +440,7 @@ const Dashboard: React.FC = () => {
     }
 
   };
+  
 
   const handleCreateItem = async () => {
     if (!newItemName.trim() || !selectedListId) return;
@@ -393,18 +461,75 @@ const Dashboard: React.FC = () => {
 
   /* ---------------- HANDLERS: EDIT ---------------- */
   const handleOpenEdit = (item: any) => {
+    let owned_p = {} as Record<string, number>;
+    let owned_n = {} as Record<string, number>;
+    try {
+      owned_p = typeof item.owned_p === 'string' ? JSON.parse(item.owned_p || '{}') : (item.owned_p || {});
+    } catch (_) { owned_p = {}; }
+    try {
+      owned_n = typeof item.owned_n === 'string' ? JSON.parse(item.owned_n || '{}') : (item.owned_n || {});
+    } catch (_) { owned_n = {}; }
+
+    const user_owned_p = owned_p[user.id] || 0;
+    const user_owned_n = owned_n[user.id] || 0;
+
+    const total_p = Object.values(owned_p)
+      .map(Number)
+      .reduce((a, b) => a + b, 0);
+
+    const total_n = Object.values(owned_n)
+      .map(Number)
+      .reduce((a, b) => a + b, 0);
+
+    const total_owned = total_p - total_n;
+
     setEditingItemId(item.id);
     setEditItemName(item.name);
-    setEditItemOwned(item.owned_count);
+    setOgItemName(item.name);
+    setEditItemOwned(total_owned); 
+    setEditItemP(owned_p);         
+    setEditItemN(owned_n);
+    setEditItemUserP(user_owned_p);
+    setEditItemUserN(user_owned_n);
+    setEditItemOgOwned(total_owned); 
     setEditItemTarget(item.target_count);
+    setOgItemTarget(item.target_count);
     setEditItemOpen(true);
   };
 
   const handleUpdateItem = async () => {
     if (!editingItemId || !editItemName.trim()) return;
+
+    const item = items.find(it => it.id === editingItemId);
+    if (!item) return;
+
+    const owned_p = { ...item.owned_p };
+    const owned_n = { ...item.owned_n };
+
+    const old_total = editItemOgOwned;
+    const diff = editItemOwned - old_total;
+
+    if (diff > 0) {
+      owned_p[user.id] = (owned_p[user.id] || 0) + diff;
+    } else if (diff < 0) {
+      owned_n[user.id] = (owned_n[user.id] || 0) + -diff;
+    }
+
+    let nameTs = Date.now();
+
+    if(editItemName === ogItemName) {
+      nameTs = item.name_ts || 0;
+    }
+
+    let targetCountTs = Date.now();
+
+    if(editItemTarget === ogItemTarget) {
+      targetCountTs = item.target_count_ts || 0;
+    }
+
+
     try {
-      const updated = await updateLocalItem(editingItemId, editItemName, editItemOwned, editItemTarget);
-      // Update local state immediately
+      await updateLocalItem(editingItemId, editItemName, nameTs, editItemTarget, targetCountTs,owned_p, owned_n);
       setEditItemOpen(false);
       setEditingItemId(null);
       setSyncedUI(false);
@@ -879,7 +1004,17 @@ const Dashboard: React.FC = () => {
               <Typography variant="h6" mb={2}>Itens da lista {selectedListName}</Typography>
               <List>
                 {filteredItems.map(it => {
-                  const isAcquired = it.owned_count >= it.target_count;
+                  const owned_p = it.owned_p || {};
+                  const owned_n = it.owned_n || {};
+                  const total_p = Object.values(owned_p)
+                    .map(Number)
+                    .reduce((a, b) => a + b, 0);
+
+                  const total_n = Object.values(owned_n)
+                    .map(Number)
+                    .reduce((a, b) => a + b, 0);
+                  const total_owned = total_p - total_n;
+                  const isAcquired = total_owned >= it.target_count;
                   return (
                     <ListItem key={it.id} disablePadding sx={{ mb: 1 }}>
                       <Paper
@@ -909,7 +1044,7 @@ const Dashboard: React.FC = () => {
                             }}
                           >
                             {/* REQUESTED FORMAT: NOME - QUANT */}
-                            {it.name} - {it.owned_count}/{it.target_count}
+                            {it.name} - {total_owned}/{it.target_count}
                           </Typography>
                         </Box>
                         

@@ -1,28 +1,15 @@
 /**
  * =============================================================================
- *  STORAGE NODE (Dynamo Replica)
+ * STORAGE NODE — Dynamo Replica (Oplog + LWW)
  * =============================================================================
  *
- * Each worker process ALSO runs a "storage node":
- *   - It exposes a ZeroMQ REPLY socket.
- *   - Coordinator nodes talk to this storage server via sendRpc().
- *   - It handles PUT / GET / QUERY / DELETE for a *single node's* data slice.
+ * Responsibilities:
+ *  - Accept replicated operations via APPLY_OP
+ *  - Ensure idempotency using oplog (op_id)
+ *  - Enforce Last-Write-Wins using updated_at
+ *  - Serve reads (GET_ROW / QUERY)
+ *  - Serve oplog sync (FETCH_OPLOG_SINCE)
  *
- * This is effectively the per-node backend in a Dynamo-style distributed DB.
- *
- * Key Features Implemented:
- * -------------------------
- * ✔ Last-write-wins conflict resolution (timestamp-based)
- * ✔ Safe upserts (avoids double-updating "updated_at")
- * ✔ Hinted handoff compatible (PUT retries)
- * ✔ Supports full SELECT queries for aggregation
- * ✔ Rejects stale writes properly
- *
- * =============================================================================
- */
-/**
- * =============================================================================
- *  STORAGE NODE (Dynamo Replica for PostgreSQL)
  * =============================================================================
  */
 
@@ -31,213 +18,174 @@ import { pool } from "./database/db.js";
 import dotenv from "dotenv";
 dotenv.config();
 
-/**
- * Safely quote SQL identifiers (table names, column names)
- * Prevents injection from column/table names.
- */
+/* ------------------------------------------------------------------
+   Safe SQL identifier
+------------------------------------------------------------------ */
 function ident(name) {
-  return `"${name.replace(/"/g, '""')}"`;
+  return `"${String(name).replace(/"/g, '""')}"`;
 }
 
+/* ------------------------------------------------------------------
+   APPLY OP (idempotent + LWW)
+------------------------------------------------------------------ */
+export async function applyOpToLocalDB(op) {
+  const { op_id, table, pkName, pkValue, opType, payload, ts } = op;
+  if (!op_id) return { ok: false, error: "missing_op_id" };
+
+  /* -------------------- 1. Oplog idempotency -------------------- */
+  const ins = await pool.query(
+    `
+    INSERT INTO oplog (op_id, table_name, pk_name, pk_value, op_type, payload, ts)
+    VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)
+    ON CONFLICT (op_id) DO NOTHING
+    RETURNING op_id
+    `,
+    [
+      op_id,
+      table,
+      pkName,
+      String(pkValue),
+      opType,
+      JSON.stringify(payload || {}),
+      ts
+    ]
+  );
+
+  // already applied
+  if (ins.rowCount === 0) {
+    return { ok: true, applied: false, reason: "duplicate" };
+  }
+
+  /* -------------------- 2. Check existing version -------------------- */
+  const existing = await pool.query(
+    `SELECT updated_at FROM ${ident(table)} WHERE ${ident(pkName)} = $1`,
+    [pkValue]
+  );
+
+  const existingTs =
+    existing.rows.length > 0
+      ? Number(existing.rows[0].updated_at || 0)
+      : null;
+
+  if (existingTs !== null && ts < existingTs) {
+    return { ok: true, applied: false, reason: "stale" };
+  }
+
+  /* -------------------- 3. PUT -------------------- */
+  if (opType === "PUT") {
+    const cols = { ...(payload || {}), updated_at: ts };
+    const colNames = Object.keys(cols);
+    const allCols = [...new Set([...colNames, pkName])];
+
+    const placeholders = allCols.map((_, i) => `$${i + 1}`).join(", ");
+    const values = allCols.map(c => (c === pkName ? pkValue : cols[c]));
+
+    const setClause = colNames
+      .map(c => `${ident(c)} = EXCLUDED.${ident(c)}`)
+      .join(", ");
+
+    const sql = `
+      INSERT INTO ${ident(table)} (${allCols.map(ident).join(", ")})
+      VALUES (${placeholders})
+      ON CONFLICT (${ident(pkName)}) DO UPDATE
+        SET ${setClause}
+        WHERE COALESCE(${ident(table)}.updated_at, 0) <= EXCLUDED.updated_at
+    `;
+
+    await pool.query(sql, values);
+    return { ok: true, applied: true };
+  }
+
+  /* -------------------- 4. DELETE (tombstone) -------------------- */
+  if (opType === "DELETE") {
+    await pool.query(
+      `
+      UPDATE ${ident(table)}
+      SET deleted = $1, updated_at = $1
+      WHERE ${ident(pkName)} = $2
+        AND COALESCE(updated_at, 0) <= $1
+      `,
+      [ts, pkValue]
+    );
+    return { ok: true, applied: true };
+  }
+
+  return { ok: false, error: "unknown_op_type" };
+}
+
+/* ------------------------------------------------------------------
+   START STORAGE NODE
+------------------------------------------------------------------ */
 export async function startStorageNode(
   bindAddress = `tcp://0.0.0.0:${process.env.RPC_PORT || 6000}`
 ) {
   const rep = new zmq.Reply();
   await rep.bind(bindAddress);
-
   console.log("Storage node listening on", bindAddress);
 
   for await (const [buf] of rep) {
     try {
       const msg = JSON.parse(buf.toString());
 
-      if (!msg.type) {
-        await rep.send(JSON.stringify({ ok: false, error: "invalid msg" }));
+      if (msg.type === "APPLY_OP") {
+        const res = await applyOpToLocalDB(msg.op);
+        await rep.send(JSON.stringify(res));
         continue;
       }
 
-      /* ================================================================
-       * PUT_ROW — INSERT or UPDATE (Last-Write-Wins)
-       * ================================================================ */
-      if (msg.type === "PUT_ROW") {
-        const { table, pkName, pkValue, cols, meta } = msg;
-
-        const clean = { ...cols };
-        delete clean.updated_at; // forbidden
-
-        const incomingTs = Number(meta?.ts || Date.now());
-
-        // 1. Read existing row timestamp
-        const existing = await pool.query(
-          `SELECT updated_at FROM ${ident(table)} WHERE ${ident(pkName)} = $1`,
-          [pkValue]
-        );
-
-        /* ======================= INSERT ======================= */
-        if (existing.rows.length === 0) {
-          const colNames = Object.keys(clean);
-
-          // Ensure PK is present ONLY once
-          if (!colNames.includes(pkName)) colNames.push(pkName);
-
-          // Always include updated_at
-          colNames.push("updated_at");
-
-          const placeholders = colNames
-            .map((_, i) => `$${i + 1}`)
-            .join(", ");
-
-          const values = colNames.map((col) => {
-            if (col === pkName) return pkValue;
-            if (col === "updated_at") return incomingTs;
-            return clean[col];
-          });
-
-          const sql = `
-            INSERT INTO ${ident(table)}
-              (${colNames.map(ident).join(", ")})
-            VALUES
-              (${placeholders})
-          `;
-
-          try {
-            await pool.query(sql, values);
-          } catch (e) {
-            // Duplicate primary key
-            if (e.code === "23505") {
-              await rep.send(
-                JSON.stringify({ ok: true, applied: false, reason: "exists" })
-              );
-              continue;
-            }
-            throw e;
-          }
-
-          await rep.send(JSON.stringify({ ok: true, applied: true }));
-          continue;
-        }
-
-        /* ======================= UPDATE ======================= */
-
-        const existingTs = Number(existing.rows[0].updated_at);
-        if (incomingTs < existingTs) {
-          await rep.send(
-            JSON.stringify({ ok: true, applied: false, reason: "stale" })
-          );
-          continue;
-        }
-
-        const colNames = Object.keys(clean);
-
-        const setClause = colNames
-          .map((c, i) => `${ident(c)} = $${i + 1}`)
-          .join(", ");
-
-        const values = colNames.map((c) => clean[c]);
-
-        // add updated_at + pkValue
-        values.push(incomingTs, pkValue);
-
-        const sql = `
-          UPDATE ${ident(table)}
-          SET ${setClause}${setClause ? ", " : ""}updated_at = $${colNames.length + 1}
-          WHERE ${ident(pkName)} = $${colNames.length + 2}
-        `;
-
-        await pool.query(sql, values);
-
-        await rep.send(JSON.stringify({ ok: true, applied: true }));
-        continue;
-      }
-
-      /* ================================================================
-       * GET_ROW
-       * ================================================================ */
       if (msg.type === "GET_ROW") {
         const { table, pkName, pkValue } = msg;
-
-        const sql = `
-          SELECT * FROM ${ident(table)}
-          WHERE ${ident(pkName)} = $1
-        `;
-
-        const result = await pool.query(sql, [pkValue]);
-
-        if (result.rows.length === 0)
-          await rep.send(JSON.stringify({ ok: true, found: false }));
-        else
-          await rep.send(
-            JSON.stringify({ ok: true, found: true, row: result.rows[0] })
-          );
-
+        const r = await pool.query(
+          `SELECT * FROM ${ident(table)} WHERE ${ident(pkName)} = $1`,
+          [pkValue]
+        );
+        await rep.send(JSON.stringify(
+          r.rows.length
+            ? { ok: true, found: true, row: r.rows[0] }
+            : { ok: true, found: false }
+        ));
         continue;
       }
 
-      /* ================================================================
-       * QUERY
-       * ================================================================ */
       if (msg.type === "QUERY") {
-        const { table, where } = msg;
-
-        const colNames = Object.keys(where || {});
-        const values = Object.values(where || {});
+        const { table, where = {} } = msg;
+        const cols = Object.keys(where);
+        const vals = Object.values(where);
 
         let sql = `SELECT * FROM ${ident(table)}`;
-        if (colNames.length > 0) {
-          const clause = colNames
-            .map((c, i) => `${ident(c)} = $${i + 1}`)
-            .join(" AND ");
-          sql += ` WHERE ${clause}`;
+        if (cols.length) {
+          sql += " WHERE " + cols.map((c, i) => `${ident(c)} = $${i + 1}`).join(" AND ");
         }
 
-        const result = await pool.query(sql, values);
-        await rep.send(JSON.stringify({ ok: true, rows: result.rows }));
+        const r = await pool.query(sql, vals);
+        await rep.send(JSON.stringify({ ok: true, rows: r.rows }));
         continue;
       }
 
-      /* ================================================================
-       * DELETE_ROW
-       * ================================================================ */
-      if (msg.type === "DELETE_ROW") {
-        const { table, pkName, pkValue, meta } = msg;
+      /* ================= FETCH_OPLOG_SINCE ================= */
+      if (msg.type === "FETCH_OPLOG_SINCE") {
+        const since = Number(msg.since || 0);
+        const limit = Number(msg.limit || 200);
 
-        const incomingTs = Number(meta?.ts || Date.now());
-
-        const result = await pool.query(
-          `SELECT updated_at FROM ${ident(table)} WHERE ${ident(pkName)} = $1`,
-          [pkValue]
+        const r = await pool.query(
+          `
+          SELECT op_id, table_name, pk_name, pk_value, op_type, payload, ts
+          FROM oplog
+          WHERE ts > $1
+          ORDER BY ts ASC, op_id ASC
+          LIMIT $2
+          `,
+          [since, limit]
         );
 
-        if (result.rows.length === 0) {
-          await rep.send(JSON.stringify({ ok: true, applied: true }));
-          continue;
-        }
-
-        const existingTs = Number(result.rows[0].updated_at);
-
-        if (incomingTs < existingTs) {
-          await rep.send(
-            JSON.stringify({ ok: true, applied: false, reason: "stale" })
-          );
-          continue;
-        }
-
-        await pool.query(
-          `DELETE FROM ${ident(table)} WHERE ${ident(pkName)} = $1`,
-          [pkValue]
-        );
-
-        await rep.send(JSON.stringify({ ok: true, applied: true }));
+        await rep.send(JSON.stringify({ ok: true, rows: r.rows }));
         continue;
       }
 
-      /* ================================================================
-       * UNKNOWN
-       * ================================================================ */
-      await rep.send(JSON.stringify({ ok: false, error: "unknown type" }));
+      await rep.send(JSON.stringify({ ok: false, error: "unknown_type" }));
     } catch (err) {
       console.error("StorageNode error:", err);
-      await rep.send(JSON.stringify({ ok: false, error: String(err) }));
+      try { await rep.send(JSON.stringify({ ok: false, error: err.message })); } catch { }
     }
   }
 }

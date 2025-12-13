@@ -1,21 +1,16 @@
 /**
  * ============================================================================
- * DYNAMIC MEMBERSHIP SYSTEM (Seed File Based)
- * ----------------------------------------------------------------------------
- * Dynamo-style systems require each node to know the set of all active nodes
- * so that:
- *   - the consistent hashing ring can be constructed,
- *   - writes can be replicated,
- *   - reads can be quorum-validated.
+ * DYNAMIC MEMBERSHIP SYSTEM (Seed File Based) WITH SAFE FILE LOCKING
+ * ============================================================================
  *
- * In this simplified implementation, cluster membership is stored in a shared
- * JSON file (`nodes.json`), mounted inside all worker containers through a
- * Docker volume ("shared-data").
+ * Locking strategy:
+ *   - Atomic mkdir() for lock acquisition
+ *   - Timestamp-based stale-lock recovery
  *
- * Each worker registers itself at startup by appending an entry such as:
- *     { id: "hostname123", zmq: "tcp://hostname123:6000" }
- *
- * Every worker then reads this file to know which peers exist in the cluster.
+ * Safe for:
+ *   - Node.js main thread
+ *   - Docker shared volumes
+ *   - Multiple concurrent workers
  *
  * ============================================================================
  */
@@ -24,49 +19,112 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
-const SEED_FILE = process.env.SEED_FILE || "/shared/nodes.json";
-const HEARTBEAT_INTERVAL = 1000;  // 1 seconds
-const HEARTBEAT_TTL = 5000;      // 5 seconds before removing a dead node
+/* ============================================================
+   CONFIG
+   ============================================================ */
 
-// Ensure the directory and file exist
+const SEED_FILE = process.env.SEED_FILE || "/shared/nodes.json";
+const LOCK_DIR = "/shared/nodes.lock";
+const LOCK_TS_FILE = `${LOCK_DIR}/ts`;
+
+const HEARTBEAT_INTERVAL = 1000; // 1s
+const HEARTBEAT_TTL = 5000;      // 5s
+const LOCK_STALE_MS = 5000;      // 5s
+
+/* ============================================================
+   UTILITIES
+   ============================================================ */
+
+/** Busy sleep (safe replacement for Atomics.wait) */
+function sleep(ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { }
+}
+
+/** Ensure seed directory & file exist */
 function ensureFile() {
   const dir = path.dirname(SEED_FILE);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  if (!fs.existsSync(SEED_FILE)) fs.writeFileSync(SEED_FILE, "[]");
+}
 
-  if (!fs.existsSync(SEED_FILE)) {
-    fs.writeFileSync(SEED_FILE, "[]");
+/* ============================================================
+   FILE LOCKING (ATOMIC + STALE RECOVERY)
+   ============================================================ */
+
+/** Acquire directory lock (blocks until available) */
+function acquireLock() {
+  while (true) {
+    try {
+      fs.mkdirSync(LOCK_DIR);
+      fs.writeFileSync(LOCK_TS_FILE, Date.now().toString());
+      return;
+    } catch {
+      // Lock exists — check if stale
+      try {
+        if (fs.existsSync(LOCK_TS_FILE)) {
+          const ts = Number(fs.readFileSync(LOCK_TS_FILE, "utf8"));
+          if (Date.now() - ts > LOCK_STALE_MS) {
+            console.warn("membership: stale lock detected, breaking it");
+            fs.rmSync(LOCK_DIR, { recursive: true, force: true });
+            continue;
+          }
+        }
+      } catch {
+        // ignore and retry
+      }
+      sleep(10);
+    }
   }
 }
 
-function readMembers() {
+/** Release directory lock */
+function releaseLock() {
+  try {
+    fs.rmSync(LOCK_DIR, { recursive: true, force: true });
+  } catch (err) {
+    console.error("membership: failed to release lock:", err);
+  }
+}
+
+/* ============================================================
+   SAFE FILE OPERATIONS
+   ============================================================ */
+
+function readMembersSafe() {
   ensureFile();
+  acquireLock();
   try {
     const raw = fs.readFileSync(SEED_FILE, "utf8");
-    return JSON.parse(raw);
+    return JSON.parse(raw || "[]");
   } catch (err) {
-    console.error("Error reading membership file:", err);
+    console.error("membership: read error:", err);
     return [];
+  } finally {
+    releaseLock();
   }
 }
 
-function writeMembers(arr) {
+function writeMembersSafe(arr) {
   ensureFile();
+  acquireLock();
   try {
     fs.writeFileSync(SEED_FILE, JSON.stringify(arr, null, 2));
   } catch (err) {
-    console.error("Error writing membership file:", err);
+    console.error("membership: write error:", err);
+  } finally {
+    releaseLock();
   }
 }
 
+/* ============================================================
+   PUBLIC API
+   ============================================================ */
+
 /**
- * Register worker with:
- *   - id
- *   - zmq address
- *   - dbUrl (required for coordinator)
- *   - last_heartbeat timestamp
+ * Register this worker in the membership file
  */
 export function registerSelf(hostname, zmqAddr, dbUrl) {
-  ensureFile();
   const now = Date.now();
 
   const entry = {
@@ -76,34 +134,26 @@ export function registerSelf(hostname, zmqAddr, dbUrl) {
     last_heartbeat: now
   };
 
-  let members = readMembers();
-
-  // Remove old entry for same worker
+  let members = readMembersSafe();
   members = members.filter(m => m.id !== hostname);
-
-  // Add the fresh entry
   members.push(entry);
 
-  writeMembers(members);
+  writeMembersSafe(members);
 
-  console.log("Registered worker:", entry);
-
+  console.log("membership: registered worker", hostname);
   return entry;
 }
 
 /**
- * Heartbeat every 5 seconds, updating:
- *   - last_heartbeat
- *   - dbUrl (in case worker restarts)
+ * Periodic heartbeat updater
  */
 export function startHeartbeat(dbUrl) {
   const hostname = os.hostname();
   const zmqAddr = `tcp://${hostname}:${process.env.RPC_PORT || 6000}`;
 
   setInterval(() => {
-    let members = readMembers();
+    let members = readMembersSafe();
     const now = Date.now();
-
     let updated = false;
 
     members = members.map(m => {
@@ -112,14 +162,13 @@ export function startHeartbeat(dbUrl) {
         return {
           ...m,
           last_heartbeat: now,
-          dbUrl,        // keep DB URL up to date
-          zmq: zmqAddr  // keep zmq updated too
+          zmq: zmqAddr,
+          dbUrl
         };
       }
       return m;
     });
 
-    // If worker restarted and entry was missing
     if (!updated) {
       members.push({
         id: hostname,
@@ -129,45 +178,38 @@ export function startHeartbeat(dbUrl) {
       });
     }
 
-    writeMembers(members);
+    writeMembersSafe(members);
   }, HEARTBEAT_INTERVAL);
 
-  console.log("Heartbeat started for", hostname);
+  console.log("membership: heartbeat started for", hostname);
 }
 
 /**
- * Get only alive members (workers)
+ * Return only alive nodes and prune dead ones
  */
 export function getMembers() {
-  let members = readMembers();
   const now = Date.now();
+  const members = readMembersSafe();
 
-  // Keep only recently alive nodes
   const alive = members.filter(
-    m => now - m.last_heartbeat <= HEARTBEAT_TTL
+    m => now - (m.last_heartbeat || 0) <= HEARTBEAT_TTL
   );
 
-  // Prune dead nodes from file
   if (alive.length !== members.length) {
-    writeMembers(alive);
-    console.log("Pruned dead workers from membership file");
+    writeMembersSafe(alive);
+    console.log("membership: pruned dead workers");
   }
 
   return alive;
 }
 
-
 /**
- * Marks a node as dead and removes it from the nodes.json
+ * Explicitly remove a node (used on repeated RPC failures)
  */
 export function markNodeAsDead(zmqAddress) {
-  const members = getMembers();
+  let members = readMembersSafe();
+  members = members.filter(m => m.zmq !== zmqAddress);
+  writeMembersSafe(members);
 
-  const filtered = members.filter(m => m.zmq !== zmqAddress);
-
-  fs.writeFileSync("/shared/nodes.json",
-    JSON.stringify(filtered, null, 2)
-  );
-
-  console.log("Removed dead node:", zmqAddress);
+  console.log("membership: removed dead node", zmqAddress);
 }

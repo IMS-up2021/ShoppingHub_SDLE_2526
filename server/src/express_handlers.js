@@ -1,4 +1,4 @@
-import bcrypt from "bcrypt";
+import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { putRow, getRow, queryTable, deleteRow } from "./coordinator.js";
 import { v4 as uuidv4 } from "uuid";
@@ -221,22 +221,35 @@ export async function dispatchRequest(reqObj) {
     }
 
     /* ==========================================================
-     *  CREATE ITEM  (POST /api/items)
+     *  CREATE ITEM  (POST /api/items) Unused
      * ========================================================== */
     if (method === "POST" && url === "/api/items") {
+      if (!reqObj.user)
+        return { status: 401, body: { error: "unauthorized" } };
+
       const { list_id, name, target_count } = body || {};
 
+      if (!list_id || !name)
+        return { status: 400, body: { error: "Missing fields" } };
+
       const id = uuidv4();
+      const now = Date.now();
+
       const cols = {
         id,
         list_id,
         name,
+        name_ts: now,
         target_count: target_count || 1,
-        owned_count: 0,
-        created_at: new Date().toISOString()
+        target_count_ts: now,
+        owned_p: {},
+        owned_n: {},
+        deleted: 0,
+        updated_at: now
       };
 
       const wr = await putRow("items", "id", id, cols);
+
       if (!wr.ok)
         return { status: 500, body: { error: "create item failed" } };
 
@@ -244,14 +257,14 @@ export async function dispatchRequest(reqObj) {
     }
 
     /* ==========================================================
-     *  UPDATE ITEM (PUT /api/items/:id)
+     *  UPDATE ITEM (PUT /api/items/:id) (assume the "merge" is done client-side)
      * ========================================================== */
     const matchUpdateItem = url.match(/^\/api\/items\/([^/]+)\/?$/);
     if (method === "PUT" && matchUpdateItem) {
       const id = matchUpdateItem[1];
-      const { name, target_count } = body || {};
+      const { name, name_ts, target_count, target_count_ts, deleted } = body || {};
 
-      const wr = await putRow("items", "id", id, { name, target_count });
+      const wr = await putRow("items", "id", id, { name, name_ts, target_count, target_count_ts, deleted });
       if (!wr.ok)
         return { status: 500, body: { error: "update failed" } };
 
@@ -261,14 +274,14 @@ export async function dispatchRequest(reqObj) {
     }
 
     /* ==========================================================
-     *  UPDATE ITEM OWNED COUNT (PATCH /api/items/:id/owned)
+     *  UPDATE ITEM OWNED COUNT (PATCH /api/items/:id/owned) (assume the "merge" is done client-side)
      * ========================================================== */
     const matchOwned = url.match(/^\/api\/items\/([^/]+)\/owned\/?$/);
     if (method === "PATCH" && matchOwned) {
       const id = matchOwned[1];
-      const { owned_count } = body || {};
+      const { owned_p, owned_n } = body || {};
 
-      const wr = await putRow("items", "id", id, { owned_count });
+      const wr = await putRow("items", "id", id, { owned_p, owned_n });
       if (!wr.ok)
         return { status: 500, body: { error: "update failed" } };
 
@@ -276,7 +289,7 @@ export async function dispatchRequest(reqObj) {
     }
 
     /* ==========================================================
-     *  DELETE ITEM (DELETE /api/items/:id)
+     *  DELETE ITEM (DELETE /api/items/:id) Unused
      * ========================================================== */
     const matchDeleteItem = url.match(/^\/api\/items\/([^/]+)\/?$/);
     if (method === "DELETE" && matchDeleteItem) {
@@ -315,20 +328,31 @@ export async function dispatchRequest(reqObj) {
      *  UPSERT ITEM (POST /api/items/upsert)
      * ========================================================== */
     if (method === "POST" && url === "/api/items/upsert") {
-      const { id, list_id, name, target_count, owned_count, updated_at } = body || {};
+      console.log("Upsert item request body:", body);
+      const { id, list_id, name, name_ts, target_count, target_count_ts, owned_p, owned_n, deleted } = body || {};
 
+      const json_owned_p = typeof owned_p === 'string' ? JSON.parse(owned_p || '{}') : (owned_p || {});
+      const json_owned_n = typeof owned_n === 'string' ? JSON.parse(owned_n || '{}') : (owned_n || {});
+      console.log("Upsert item body:", body);
       const cols = {
         id,
         list_id,
         name,
+        name_ts: name_ts || Date.now(),
         target_count: target_count || 1,
-        owned_count: owned_count || 0,
-        updated_at: updated_at || Date.now()
+        target_count_ts: target_count_ts || Date.now(),
+        owned_p: json_owned_p,
+        owned_n: json_owned_n,
+        deleted: deleted || 0
       };
+      console.log("Upsert item cols:", cols);
 
       const wr = await putRow("items", "id", id, cols);
-      if (!wr.ok)
+      if (!wr.ok) {
+        console.log("PUTROW ERROR:", wr);
         return { status: 500, body: { error: "upsert item failed" } };
+      }
+
 
       return { status: 200, body: cols };
     }
@@ -355,7 +379,7 @@ export async function dispatchRequest(reqObj) {
         return { status: 401, body: { error: "unauthorized" } };
 
       const rows = await queryTable("list_users", { user_id: reqObj.user.id });
-      
+
       if (!rows || rows.length === 0)
         return { status: 200, body: [] };
 
@@ -492,3 +516,4 @@ export async function dispatchRequest(reqObj) {
     return { status: 500, body: { error: "internal error" } };
   }
 }
+

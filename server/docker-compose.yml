@@ -38,6 +38,7 @@ services:
       - shared_cluster:/shared 
       - ./src/database/init.sql:/init.sql 
     depends_on:
+      - lb
       - postgres
 
 volumes:

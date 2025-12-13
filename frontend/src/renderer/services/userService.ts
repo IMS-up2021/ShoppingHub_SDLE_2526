@@ -85,6 +85,7 @@ export async function getServerUserData() {
 		await Promise.all(targetLists.map((l: any) => getItems(l.id)))
 	).flat()
 
+
 	return {
 		userId,
 		ownedLists,
