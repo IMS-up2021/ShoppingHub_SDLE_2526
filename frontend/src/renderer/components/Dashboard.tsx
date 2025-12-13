@@ -21,7 +21,8 @@ import { getLocalDb, getLocalListsTable, getLocalItemsFromList,
   updateLocalItem, updateLocalList, 
   getLocalOwnedLists,
   getLocalSharedLists,
-  removeLocalListUser} from "../db/localDb";
+  removeLocalListUser,
+  updateLocalItemOwned} from "../db/localDb";
 import { getServerUserData, getLocalUserData, getServerUser } from "../services/userService";
 import { getOnlineStatus, setOnlineStatus } from "../services/onlineStatus";
 import { jwtDecode } from "jwt-decode";
@@ -574,13 +575,36 @@ const Dashboard: React.FC = () => {
 
   /* ---------------- HANDLERS: TOGGLE ACQUIRED ---------------- */
   const handleToggleItem = async (item: any) => {
-    const isAcquired = item.owned_count >= item.target_count;
-    const newOwnedCount = isAcquired ? 0 : item.target_count;
+
+    const owned_p = { ...item.owned_p };
+    const owned_n = { ...item.owned_n };
+    const userID = user.id;
+
+    const sumValues = (obj: Record<string, number>) =>
+      Object.values(obj).reduce((acc, val) => acc + val, 0);
+
+    const total_owned = sumValues(owned_p) - sumValues(owned_n);
+    const isAcquired = total_owned >= item.target_count;
+    let decrease = 0;
+    let increase = 0;
+
+    if(isAcquired) decrease = total_owned;
+    else {
+      increase = item.target_count - total_owned;
+    }
+
+    const newOwnedP: Record<string, number> = { ...owned_p };
+    const newOwnedN: Record<string, number> = { ...owned_n };
+
+    newOwnedP[userID] = (newOwnedP[userID] || 0) + increase;
+    newOwnedN[userID] = (newOwnedN[userID] || 0) + decrease;
+
+
 
     try {
-        await updateLocalItem(item.id, item.name, newOwnedCount, item.target_count);
-        setSyncedUI(false);
-        await loadItems(selectedListId!);
+      await updateLocalItemOwned(item.id,newOwnedP, newOwnedN);
+      setSyncedUI(false);
+      await loadItems(selectedListId!);
     } catch (err) {
       console.error("Error toggling item:", err);
       showToast("Erro ao atualizar estado do item.", "error");
